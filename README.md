@@ -35,6 +35,21 @@ Build the development image on a host with Docker and NVIDIA Container Toolkit:
 ./container.sh build
 ```
 
+For an ARM64 image (for example, to build for Jetson Thor from an x86 host), set
+the target platform and use a separate image tag:
+
+```bash
+OPEN_BADGER_PLATFORM=linux/arm64 \
+OPEN_BADGER_IMAGE=open-badger:thor \
+  ./container.sh build
+```
+
+Cross-building on x86 requires ARM64 build emulation; building directly on the
+target avoids emulation. Package installers select ARM64 wheels when available,
+but a dependency without an ARM64 wheel may still fail to install or need a
+source build. This selects the image architecture; it does not by itself
+guarantee JetPack/CUDA compatibility.
+
 For a small local test, download one dataset directory from the LeRobot community
 collection:
 

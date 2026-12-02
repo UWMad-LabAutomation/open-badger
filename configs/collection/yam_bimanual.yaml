@@ -1,0 +1,23 @@
+# Two-arm counterpart to yam_single.yaml, using motorized YAM leaders.
+# Verify each physical CAN connection and gripper type before starting teleop.
+# Left: can0 follower / can1 leader. Right: can2 follower / can3 leader.
+robot:
+  type: yam
+  arm_type: yam
+  num_arm_joints: 6
+  leader_gripper_type: yam_teaching_handle
+  bilateral_kp: 0.0
+  # Order defines state/action layout: left joints + gripper, then right.
+  robots:
+    - {type: yam_left, gripper: linear_4310, channel: can0}
+    - {type: yam_right, gripper: linear_4310, channel: can2}
+  # For passive/mobile GELLO leaders, use the matching controller types instead.
+  controllers:
+    - {type: yam_lead_left, controls: yam_left, channel: can1}
+    - {type: yam_lead_right, controls: yam_right, channel: can3}
+# Supply station-specific cameras inline or with --cameras PATH.
+cameras: []
+control_hz: 30.0
+save_root: outputs/collection/bimanual/episodes
+task_name: unknown
+data_format: default

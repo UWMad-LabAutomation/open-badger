@@ -27,6 +27,25 @@ not modified. No upstream policy-training dependency group is selected.
 An existing checkout at a different revision is never reset automatically.
 Use `--checkout /absolute/path` before the subcommand to select another checkout.
 
+The development Docker image also checks out the same locked source and I2RT
+revision under `/opt/yam-abc-reproduce`, then installs the camera, GUI, LeRobot,
+and deploy extras into that checkout's isolated `.venv`. This makes the GUI and
+deployment client available in the image without adding their dependencies to
+Open Badger's training environment.
+
+`./container.sh run` uses host networking so SocketCAN interfaces are visible,
+and passes through all present `/dev/video*` camera nodes. Configure CAN on the
+host before starting the container. To use the image's pinned collection
+environment, select its checkout explicitly:
+
+```bash
+./container.sh run python3 scripts/collect.py \
+  --checkout /opt/yam-abc-reproduce cameras
+./container.sh run python3 scripts/collect.py \
+  --checkout /opt/yam-abc-reproduce gui \
+  --station configs/collection/yam_single.yaml
+```
+
 Use `--dry-run` before a subcommand to inspect it without installing packages
 or opening hardware.
 
@@ -56,6 +75,25 @@ python3 scripts/collect.py record \
   --control-hz 30 \
   --save-root outputs/collection/episodes
 ```
+
+### Bimanual station
+
+Use `configs/collection/yam_bimanual.yaml` for two followers and two motorized
+YAM leaders. The default assignments extend the single-arm configuration:
+left follower/leader on can0/can1, right follower/leader on can2/can3. Both
+followers use `linear_4310` grippers. Verify these against your station; change
+controller types for passive or mobile GELLO hardware. Cameras are supplied
+separately with `--cameras` or inline in the station YAML.
+
+```bash
+python3 scripts/collect.py record \
+  --station configs/collection/yam_bimanual.yaml \
+  --task 'bimanual pick and place' --episode-seconds 30
+```
+
+Raw episodes go under `outputs/collection/bimanual/episodes`. The ordered state
+and action vectors contain left joints/gripper followed by right joints/gripper
+(14 dimensions). This configuration has not been hardware-tested.
 
 ### Collection parameters
 
