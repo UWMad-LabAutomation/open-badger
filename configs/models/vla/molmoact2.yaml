@@ -23,7 +23,6 @@ training:
   seed: 42
 
   checkpointing:
-    directory: outputs/checkpoints
     save_every_steps: 1000
     keep_last_n: 3
     resume_from: null
@@ -31,8 +30,12 @@ training:
   validation:
     every_steps: 500
 
+  logging:
+    every_steps: 10
+
 finetuning:
-  # The active strategy is selected by the high-level training config.
+  selected_strategy: lora
+
   # Shared by every fine-tuning strategy.
   action_mode: continuous
   flow_matching_steps: 8
@@ -52,11 +55,8 @@ finetuning:
     dropout: 0.05
     bias: none
 
-  # Only targets action-expert flow-matching layers.
-  action_expert_only: false
-
   optimizer:
-    language_learning_rate: 1.0e-5
+    learning_rate: 1.0e-5
     vision_learning_rate: 5.0e-6
     connector_learning_rate: 5.0e-6
     action_expert_learning_rate: 5.0e-5
@@ -79,6 +79,10 @@ finetuning:
     full_finetune:
       train_mode_vlm: fft
       gradient_checkpointing: true
+
+    action_expert_only:
+      train_mode_vlm: freeze
+      gradient_checkpointing: false
 
 inference:
   inference_action_mode: continuous

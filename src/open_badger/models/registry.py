@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import nn
 
-from open_badger.data.schema import DatasetMetadata
+if TYPE_CHECKING:
+    from open_badger.data.schema import DatasetMetadata
 
 
 class Model(nn.Module, ABC):
@@ -107,11 +108,11 @@ class Model(nn.Module, ABC):
         tensors: Mapping[str, torch.Tensor],
     ) -> None:
         if artifact_name != "model.safetensors":
-            raise ValueError(f"Unsupported model checkpoint artifact: {artifact_name!r}.")
+            raise ValueError(f"Unsupported safe-tensor checkpoint artifact: {artifact_name!r}.")
         self.load_state_dict(dict(tensors), strict=True)
 
     def predict_action_chunk_from_batch(self, batch: Any, **kwargs: Any) -> torch.Tensor:
-        """Predict a VLA action chunk from a raw observation batch."""
+        """Predict a VLA action chunk from a batch containing observations but no target."""
         raise NotImplementedError(
             f"{self.__class__.__name__} does not implement VLA action-chunk prediction."
         )
@@ -438,7 +439,7 @@ class MolmoAct2(Model):
         self._configured_native_metadata = native_metadata
 
     def preprocess_batch(self, batch: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Use the official LeRobot pipeline to prepare a raw training batch."""
+        """Use the official LeRobot pipeline to prepare a supervised training batch."""
         return self._preprocess_batch(batch, require_action=True)
 
     def preprocess_observation_batch(self, batch: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -466,7 +467,7 @@ class MolmoAct2(Model):
         prepared = dict(batch)
         state = prepared.get("observation.state")
         if state is None:
-            raise KeyError("MolmoAct2 training batches require 'observation.state'.")
+            raise KeyError("MolmoAct2 batches require 'observation.state'.")
         state_tensor = torch.as_tensor(state, dtype=torch.float32)
         if state_tensor.ndim != 2 or state_tensor.shape[-1] != self.state_dim:
             raise ValueError(
@@ -516,17 +517,29 @@ class MolmoAct2(Model):
         batch: Mapping[str, Any],
         **kwargs: Any,
     ) -> torch.Tensor:
-        """Preprocess raw observations and predict an action chunk."""
+        """Predict a denormalized action chunk from observations without target actions.
+
+        The input contains batched ``observation.state``, configured image feature
+        keys, and task text; the action target is optional. The result has shape
+        ``[batch, horizon, action_dim]`` in the robot action coordinates.
+        """
         inputs = self.preprocess_observation_batch(batch)
-        return self.forward(inputs, **kwargs)
+        actions = self.forward(inputs, **kwargs)
+        if not torch.is_tensor(actions) or actions.ndim != 3:
+            raise TypeError("MolmoAct2 prediction must return a [batch, horizon, action_dim] tensor.")
+        if actions.shape[0] != inputs["observation.state"].shape[0]:
+            raise ValueError("MolmoAct2 prediction batch size does not match the observations.")
+        if actions.shape[-1] != self.action_dim:
+            raise ValueError(
+                f"MolmoAct2 predicted action_dim={actions.shape[-1]}, expected {self.action_dim}."
+            )
+        return actions
 
     def optimizer_parameter_groups(self) -> list[dict[str, Any]]:
         """Use LeRobot's groups while honoring Open Badger's configured learning rates."""
         optimizer_config = (
             (self.config.get("finetuning", {}) or {}).get("optimizer", {}) or {}
         )
-        # LeRobot calls the text-transformer bucket "VLM"; vision and connector
-        # parameters are classified into their own groups below.
         learning_rates = {
             "language_backbone": float(
                 optimizer_config.get(
@@ -581,7 +594,9 @@ class MolmoAct2(Model):
         """Save trainable tensors for the selected method and target scope."""
         finetuning = self.config.get("finetuning", {}) or {}
         strategy = str(finetuning.get("selected_strategy", "lora"))
-        action_expert_only = bool(finetuning.get("action_expert_only", False))
+        action_expert_only = bool(finetuning.get("action_expert_only", False)) or (
+            strategy == "action_expert_only"
+        )
         if action_expert_only:
             artifact_name = "action_expert.safetensors"
         elif strategy == "lora":
@@ -618,12 +633,14 @@ class MolmoAct2(Model):
             )
         finetuning = self.config.get("finetuning", {}) or {}
         strategy = str(finetuning.get("selected_strategy", "lora"))
-        action_expert_only = bool(finetuning.get("action_expert_only", False))
+        action_expert_only = bool(finetuning.get("action_expert_only", False)) or (
+            strategy == "action_expert_only"
+        )
         if not action_expert_only and strategy == "full_finetune":
             self.load_state_dict(dict(tensors), strict=True)
             return
 
-        if strategy not in {"lora", "full_finetune"}:
+        if strategy not in {"lora", "full_finetune", "action_expert_only"}:
             raise ValueError(f"Unsupported MolmoAct2 training strategy: {strategy!r}.")
         expected_names = {
             name for name, parameter in self.named_parameters() if parameter.requires_grad

@@ -416,14 +416,18 @@ def test_load_training_config_supports_strategy_override():
     assert model_config["finetuning"]["action_expert_only"] is False
 
 
-def test_action_expert_only_is_not_a_finetuning_strategy():
+def test_action_expert_only_is_a_finetuning_strategy():
     repository_root = Path(__file__).resolve().parents[2]
 
-    with pytest.raises(ValueError, match="Unknown fine-tuning strategy"):
-        load_training_config(
-            repository_root / "configs/training/train.yaml",
-            strategy="action_expert_only",
-        )
+    model_config, _ = load_training_config(
+        repository_root / "configs/training/train.yaml",
+        strategy="action_expert_only",
+    )
+
+    assert model_config["finetuning"]["selected_strategy"] == "action_expert_only"
+    assert model_config["finetuning"]["strategies"]["action_expert_only"][
+        "train_mode_vlm"
+    ] == "freeze"
 
 
 def test_action_expert_only_is_independent_of_full_finetune_method():
