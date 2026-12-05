@@ -17,8 +17,15 @@ def ensure_quantile_stats(
     feature_names: Sequence[str] = ("observation.state", "action"),
     *,
     batch_size: int = 8192,
+    force: bool = False,
 ) -> tuple[str, ...]:
-    """Compute and persist missing quantile statistics from raw tabular features."""
+    """Compute and persist quantile statistics from raw tabular features.
+
+    By default only missing quantiles are computed. LeRobot aggregates stored quantiles across
+    episodes as a count-weighted mean of per-episode quantiles, which is not the quantile of the
+    combined data and can be far too narrow when episodes cover different regions. ``force``
+    recomputes the requested features' quantiles from every frame, replacing stored values.
+    """
     if batch_size < 1:
         raise ValueError("batch_size must be positive.")
 
@@ -26,7 +33,8 @@ def ensure_quantile_stats(
     missing = [
         name
         for name in feature_names
-        if not isinstance(stats.get(name), dict)
+        if force
+        or not isinstance(stats.get(name), dict)
         or stats[name].get("q01") is None
         or stats[name].get("q99") is None
     ]

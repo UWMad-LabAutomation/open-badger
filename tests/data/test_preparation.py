@@ -93,3 +93,22 @@ def test_ensure_quantile_stats_skips_complete_stats(monkeypatch):
 def test_ensure_quantile_stats_rejects_unknown_features():
     with pytest.raises(KeyError, match="missing requested features"):
         ensure_quantile_stats(FakeLeRobotDataset(), ("missing",))
+
+
+def test_force_recomputes_quantiles_even_when_stored_values_exist(monkeypatch):
+    from open_badger.data import preparation
+
+    monkeypatch.setattr(preparation, "write_stats", lambda *_args: None)
+    dataset = FakeLeRobotDataset()
+    stored = {"q01": [0.5, 0.5], "q99": [0.6, 0.6], "mean": [10.0, 20.0]}  # present but wrong
+    dataset.meta.stats["observation.state"] = dict(stored)
+    dataset.meta.stats["action"] = {"q01": [9.0], "q99": [9.5]}
+
+    assert ensure_quantile_stats(dataset, batch_size=2) == ()
+    assert ensure_quantile_stats(dataset, batch_size=2, force=True) == ("observation.state", "action")
+
+    state = dataset.meta.stats["observation.state"]
+    assert state["q01"][0] < 1.0 and state["q99"][0] > 19.0      # now spans the real values 0..20
+    assert state["q99"][1] > 29.0
+    assert state["mean"] == [10.0, 20.0]                           # non-quantile stats untouched
+    assert dataset.meta.stats["action"]["q99"][0] > 2.5            # real values are 1..3

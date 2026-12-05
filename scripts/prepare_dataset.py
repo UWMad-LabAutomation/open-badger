@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 from pathlib import Path
 
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
@@ -27,6 +28,13 @@ def main() -> None:
         default=8192,
         help="Number of raw rows per batch while computing statistics.",
     )
+    parser.add_argument(
+        "--recompute",
+        action="store_true",
+        help="Recompute exact state/action quantiles even if present. LeRobot's stored "
+        "quantiles are per-episode averages and can be badly off; the original stats.json is "
+        "kept once as stats.json.orig.",
+    )
     args = parser.parse_args()
 
     if args.backend == "local" and args.data_root is None:
@@ -43,7 +51,11 @@ def main() -> None:
         root=args.data_root,
         revision=args.revision,
     )
-    updated = ensure_quantile_stats(dataset, batch_size=args.batch_size)
+    stats_file = Path(dataset.meta.root) / "meta" / "stats.json"
+    backup = stats_file.with_name("stats.json.orig")
+    if args.recompute and stats_file.is_file() and not backup.exists():
+        shutil.copy2(stats_file, backup)
+    updated = ensure_quantile_stats(dataset, batch_size=args.batch_size, force=args.recompute)
     if updated:
         print(
             f"Computed and saved quantile statistics for {', '.join(updated)} "
