@@ -58,6 +58,13 @@ RUN python3 -m pip install \
         --extra-index-url https://download.pytorch.org/whl/cu128 \
         -e "$LEROBOT_ROOT[molmoact2,dataset]"
 
+# Fast Triton kernels for Qwen3.5's Gated DeltaNet (linear-attention) layers. Only the
+# kernel package `fla-core` is installed: `flash-linear-attention` itself would require
+# transformers>=5.6.2 and upgrade the pinned transformers. `causal-conv1d` is omitted
+# because it needs the CUDA toolkit (nvcc) to build; transformers falls back to PyTorch for
+# that small op, so its "fast path" warning still prints.
+RUN python3 -m pip install fla-core==0.6.1
+
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
 COPY scripts/ ./scripts/

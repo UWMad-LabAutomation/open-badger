@@ -45,7 +45,7 @@ case "$command" in
             set -- bash
         fi
 
-        mkdir -p "$ROOT_DIR/.cache/huggingface"
+        mkdir -p "$ROOT_DIR/.cache/huggingface" "$ROOT_DIR/.cache/triton"
         camera_devices=()
         for device in /dev/video*; do
             [[ -e "$device" ]] || continue
@@ -58,6 +58,7 @@ case "$command" in
             --runtime=nvidia \
             -e NVIDIA_VISIBLE_DEVICES=all \
             -e HF_HOME=/workspace/open-badger/.cache/huggingface \
+            -e TRITON_CACHE_DIR=/workspace/open-badger/.cache/triton \
             -e WANDB_API_KEY \
             -e WANDB_DIR=/workspace/open-badger/outputs/wandb \
             "${camera_devices[@]}" \
