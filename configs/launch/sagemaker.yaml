@@ -1,2 +1,40 @@
-# Placeholder for SageMaker launcher settings.
+# SageMaker training-job settings for scripts/cloud_jobs.py. Required values left null
+# are shown as placeholders in dry runs and rejected on --submit.
 
+region: null          # e.g. us-east-1
+role_arn: null        # IAM role SageMaker assumes (S3 + ECR access)
+image_uri: null       # ECR image built from tools/docker/Dockerfile (see tools/aws/bootstrap.sh)
+
+# One NVIDIA L40S (48 GB) with 8 vCPUs (video decoding is CPU-heavy). Training is
+# single-GPU, so multi-GPU sizes (g6e.12xlarge and up) would leave cards idle. Needs a
+# service quota for "ml.g6e.2xlarge for training job usage" (or spot training usage).
+instance_type: ml.g6e.2xlarge
+instance_count: 1
+volume_size_gb: 200
+max_runtime_seconds: 43200
+
+# Managed spot training is cheaper and resumes from the S3 checkpoints after interruption
+# (the job name doubles as the stable W&B run id).
+spot:
+  enabled: true
+  max_wait_seconds: 86400
+
+s3:
+  bucket: null
+  prefix: open-badger
+  # Dataset directory uploaded with `scripts/cloud_jobs.py stage-data`.
+  dataset_uri: null
+
+training:
+  config: configs/training/train_value_critic.yaml
+  # Extra scripts/train.py arguments. Checkpoint size matters here: every save is synced to S3.
+  args: ["--max-updates", "1000"]
+
+wandb:
+  enabled: true
+  project: open-badger
+  group: null
+  # WANDB_API_KEY is copied from the submitting shell's environment.
+
+# Extra plain (non-secret) container environment variables.
+environment: {}

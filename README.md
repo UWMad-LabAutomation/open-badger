@@ -112,8 +112,17 @@ default; override the location with `--tensorboard-dir`. To view them, run:
 ```
 
 For W&B online logging, export `WANDB_API_KEY` on the host before running the
-container. The wrapper forwards it without writing the key to the repository.
-Use `--wandb-mode offline` to save a local W&B run under `outputs/wandb`.
+container. The wrapper forwards it (and `WANDB_MODE`, `WANDB_PROJECT`, `WANDB_ENTITY`,
+`HF_TOKEN`, `OPEN_BADGER_*`) without writing secrets to the repository. Config values
+left null defer to those environment variables. Use `--wandb-mode offline` to save a
+local run under `outputs/wandb` and upload it later with `wandb sync`.
+
+A stable run id (`--wandb-run-id` or `OPEN_BADGER_RUN_ID`) makes a restarted job
+continue the same W&B run; combine it with `--resume-from auto` (resume if a
+checkpoint exists, otherwise start fresh). If W&B cannot start, training warns and
+falls back to offline mode, then to no W&B, instead of failing the job. Launcher
+metadata (`OPEN_BADGER_LAUNCHER`, instance type, image tag, git SHA) is recorded in the
+W&B config.
 
 `--max-updates` (also available as `--max-steps`) is the target number of
 training updates; the loader starts a new, reshuffled epoch whenever the
@@ -216,7 +225,16 @@ bootstrapped. Set `input.use_actions: false` and `action_horizon: 0` for the
 state-only value `V(o)`; `input.use_state` toggles the state. Both modes need q01/q99
 statistics (`scripts/prepare_dataset.py`).
 
-Strategies: `full_finetune` (default) or `head_only` (backbone frozen). Camera
+Strategies (`finetuning.strategies` in the model config):
+- `lora` (default): LoRA adapters on the language model's linear layers, with the
+  vision tower and the vision-to-language projector completely frozen, and a fully
+  trained value head. Adapters and the head stay fp32; checkpoints hold only those
+  tensors (`lora.safetensors`), so they are small.
+- `full_finetune`: every weight trains, vision tower included.
+- `head_only`: the backbone is frozen and only the value head trains.
+
+Training is single-GPU. The critic data config uses a global batch of 32, and
+`train/data_wait_seconds` shows how long each update waited on the DataLoader. Camera
 frames and the task text are formatted with Qwen3.5's chat template and processor
 inside the critic's `preprocess_batch`; `input.image_size` controls the resize.
 
@@ -254,11 +272,35 @@ and `action_expert_learning_rate` to the corresponding parameters.
 `scripts/train.py --help` lists command-line overrides, including dataset root,
 episodes, camera keys, gripper normalization, batch size, and worker count.
 
+## Cloud jobs
+
+`scripts/cloud_jobs.py` is a dry run by default: it prints what it would do and makes
+no AWS calls unless you pass `--submit` (which costs money).
+
+1. Push the image: `AWS_REGION=... ECR_REPO=open-badger tools/aws/bootstrap.sh ecr-push`.
+2. Fill in `configs/launch/sagemaker.yaml` (region, role, image URI, bucket; the
+   default instance is `ml.g6e.xlarge`, one 48 GB L40S, with managed spot training).
+3. Stage the dataset: `./container.sh run python3 scripts/cloud_jobs.py stage-data --dataset-dir
+   datasets/<name> --s3-uri s3://<bucket>/<prefix>/<name> --submit`.
+4. `export WANDB_API_KEY=...`, preview with `./container.sh run python3 scripts/cloud_jobs.py sagemaker --
+   --max-updates 500`, then add `--submit`.
+
+The project code is shipped as an S3 tarball and unpacked over the image at job start,
+so code changes do not need an image rebuild. Checkpoints sync to S3 and a restarted
+spot job resumes from them. Each full fine-tune checkpoint is large (model plus
+optimizer state), so raise `training.checkpointing.save_every_steps` and lower
+`keep_last_n` for cloud runs. SageMaker environment variables, including
+`WANDB_API_KEY`, are visible in the SageMaker console. For EC2, run `./container.sh`
+directly (`tools/aws/bootstrap.sh ec2-notes`). CHTC submission is not implemented; a
+CHTC job must set `OPEN_BADGER_LAUNCHER=chtc` and `OPEN_BADGER_RUN_ID`, and use
+`WANDB_MODE=offline` with `wandb sync` when compute nodes have no internet.
+
 ## Current limitations
 
 - One LeRobot dataset is opened per run; combining datasets is not implemented.
-- Local and Hugging Face sources are supported by the current entry point. S3,
-  SageMaker, and CHTC staging/launch workflows are not wired end to end.
+- Local and Hugging Face sources are supported by the current entry point. The
+  SageMaker launcher is tested only with fake AWS clients and has not been run against a
+  real account; CHTC launching is not implemented.
 - The generic loop currently uses a constant learning rate and has no
   validation or distributed-training path. `finetuning.scheduler`,
   `training.validation`, and `training.mixed_precision` are not consumed;

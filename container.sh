@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 # Build and run the Open Badger development container.
+# Environment: OPEN_BADGER_IMAGE, OPEN_BADGER_CONTAINER, OPEN_BADGER_PLATFORM,
+# OPEN_BADGER_GPU_FLAGS (default "--runtime=nvidia"; "--gpus all" on hosts without it).
 # Usage:
 #   ./container.sh build
 #   ./container.sh run
@@ -52,16 +54,46 @@ case "$command" in
             camera_devices+=(--device "$device:$device")
         done
 
-        docker run --rm -it \
+        # Allocate a TTY only when attached to one, so SSH/cron/CI launches (EC2) work.
+        tty_flags=(-i)
+        if [[ -t 0 && -t 1 ]]; then
+            tty_flags=(-it)
+        fi
+        # Hosts without the legacy nvidia runtime (some EC2 AMIs) can set
+        # OPEN_BADGER_GPU_FLAGS="--gpus all".
+        read -r -a gpu_flags <<< "${OPEN_BADGER_GPU_FLAGS:---runtime=nvidia}"
+
+        # Share AWS credentials/config (read-only) so cloud_jobs.py can run in the container.
+        aws_flags=()
+        if [[ -d "$HOME/.aws" ]]; then
+            aws_flags+=(--volume "$HOME/.aws:/root/.aws:ro")
+        fi
+
+        docker run --rm "${tty_flags[@]}" \
             --name "$CONTAINER_NAME" \
             --network host \
-            --runtime=nvidia \
+            "${gpu_flags[@]}" \
             -e NVIDIA_VISIBLE_DEVICES=all \
             -e HF_HOME=/workspace/open-badger/.cache/huggingface \
             -e TRITON_CACHE_DIR=/workspace/open-badger/.cache/triton \
             -e WANDB_API_KEY \
+            -e WANDB_MODE \
+            -e WANDB_PROJECT \
+            -e WANDB_ENTITY \
+            -e HF_TOKEN \
+            -e AWS_PROFILE \
+            -e AWS_DEFAULT_REGION \
+            -e AWS_ACCESS_KEY_ID \
+            -e AWS_SECRET_ACCESS_KEY \
+            -e AWS_SESSION_TOKEN \
+            -e OPEN_BADGER_RUN_ID \
+            -e OPEN_BADGER_LAUNCHER \
+            -e OPEN_BADGER_INSTANCE_TYPE \
+            -e OPEN_BADGER_IMAGE_TAG \
+            -e OPEN_BADGER_GIT_SHA \
             -e WANDB_DIR=/workspace/open-badger/outputs/wandb \
             "${camera_devices[@]}" \
+            "${aws_flags[@]}" \
             --volume "$ROOT_DIR:/workspace/open-badger" \
             --workdir /workspace/open-badger \
             "$IMAGE_NAME" \
