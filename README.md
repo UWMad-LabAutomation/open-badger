@@ -176,6 +176,50 @@ Pass the wrapper to `build_training_dataloader()`. Episode boundaries for
 computing returns are in `dataset.meta.episodes` (`dataset_from_index`,
 `dataset_to_index`).
 
+## RECAP value critic (Qwen3.5-2B)
+
+`recap_value_critic` is a Qwen3.5-2B vision-language backbone with a linear head
+over 201 return classes, trained with cross-entropy on the observed return class.
+
+1. Write per-episode outcomes (`meta/episode_outcomes.json`) from a results file:
+
+   ```bash
+   ./container.sh run python3 scripts/prepare_outcomes.py \
+     --data-root datasets/molmoact2-droid-put-everything-in-box
+   ```
+
+2. Returns follow RECAP: each step costs `value.step_penalty` and a failed episode
+   adds `value.failure_penalty`, so `G_t = -(steps remaining) - penalty * [failed]`.
+   Returns are binned uniformly over `[-(max_episode_length + failure_penalty), 0]`
+   into `value.num_bins` classes, with class 0 the best return. The settings live
+   in [`configs/models/vla/qwen3.5-2b.yaml`](configs/models/vla/qwen3.5-2b.yaml) and
+   are recorded in checkpoints, so keep them fixed between training and inference.
+   `ReturnLabeledDataset` attaches `success`, `return` and `return_class` to each
+   frame, keyed by absolute frame index.
+
+3. Run a forward/loss check (no backward pass), then train:
+
+   ```bash
+   ./container.sh run python3 scripts/train.py \
+     --config configs/training/train_value_critic.yaml --vla-smoke-test
+   ./container.sh run python3 scripts/train.py \
+     --config configs/training/train_value_critic.yaml --max-updates 1000
+   ```
+
+Robot state and the action chunk are written into the prompt as text (quantized to
+`input.num_levels` integers over the dataset's q01..q99; padded steps at episode ends
+read `pad`), so the backbone attends over them jointly with the images. With
+`input.use_actions: true` (the default) the critic is a Monte Carlo action-value
+function `Q(o, a)` of the behavior policy over the `data.sampling.action_horizon`
+actions starting at each frame; this is not Q-learning, since returns are never
+bootstrapped. Set `input.use_actions: false` and `action_horizon: 0` for the
+state-only value `V(o)`; `input.use_state` toggles the state. Both modes need q01/q99
+statistics (`scripts/prepare_dataset.py`).
+
+Strategies: `full_finetune` (default) or `head_only` (backbone frozen). Camera
+frames and the task text are formatted with Qwen3.5's chat template and processor
+inside the critic's `preprocess_batch`; `input.image_size` controls the resize.
+
 ## MolmoAct2 fine-tuning strategies
 
 `--strategy lora` versus `--strategy full_finetune` selects the VLM/backbone

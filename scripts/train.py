@@ -11,7 +11,13 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from open_badger.data import DatasetMetadata, open_lerobot_dataset
+from open_badger.data import (
+    OUTCOMES_RELATIVE_PATH,
+    DatasetMetadata,
+    ReturnLabeledDataset,
+    load_episode_outcomes,
+    open_lerobot_dataset,
+)
 from open_badger.logging import ExperimentLogger, default_run_name
 from open_badger.training.checkpointing import TrainingCheckpointManager
 from open_badger.training.training import (
@@ -106,6 +112,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Override data.source.backend.",
     )
     parser.add_argument("--data-root", type=Path, help="Override data.source.root.")
+    parser.add_argument(
+        "--outcomes-path",
+        type=Path,
+        help="Override data.source.outcomes_path (episode success/failure JSON for value critics).",
+    )
     parser.add_argument(
         "--episodes",
         nargs="+",
@@ -235,6 +246,8 @@ def _prepare_training_data(
         source["root"] = str(args.data_root)
     if args.episodes is not None:
         source["episodes"] = args.episodes
+    if args.outcomes_path is not None:
+        source["outcomes_path"] = str(args.outcomes_path)
     data_config["source"] = source
     if args.image_keys is not None:
         data_config.setdefault("features", {})["image_keys"] = args.image_keys
@@ -247,6 +260,11 @@ def _prepare_training_data(
     if len(dataset) == 0:
         raise ValueError("The selected dataset episodes contain no frames.")
     metadata = DatasetMetadata.from_lerobot(dataset)
+    value_config = model_config.get("value")
+    if value_config:
+        # Value critics train on per-frame return classes derived from episode outcomes.
+        outcomes_path = source.get("outcomes_path") or Path(dataset.root) / OUTCOMES_RELATIVE_PATH
+        dataset = ReturnLabeledDataset(dataset, load_episode_outcomes(outcomes_path), value_config)
     model_config["data"] = data_config
     return model_config, data_config, dataset, metadata
 
@@ -282,6 +300,7 @@ def _prepare_checkpointing(
     *,
     max_updates: int,
     num_samples: int,
+    value_identity: Mapping[str, Any] | None = None,
 ) -> tuple[TrainingCheckpointManager, int, int]:
     model_training = model_config.get("training", {}) or {}
     checkpointing_config = dict(model_training.get("checkpointing", {}) or {})
@@ -317,7 +336,8 @@ def _prepare_checkpointing(
     checkpoint_action_dim = int(
         data_config.get("features", {}).get("action_dim") or inferred_action_dim
     )
-    if checkpoint_action_dim < 1:
+    action_horizon = int(data_config.get("sampling", {}).get("action_horizon", 1))
+    if action_horizon > 0 and checkpoint_action_dim < 1:
         raise ValueError("Cannot create a training checkpoint without a known action dimension.")
 
     checkpoint_directory = (
@@ -343,6 +363,10 @@ def _prepare_checkpointing(
             # so any change would silently replay or skip data.
             "episodes": _selected_episodes(data_config),
             "num_samples": num_samples,
+            # Return labels depend on the resolved reward/bin settings.
+            "value": None if value_identity is None else dict(value_identity),
+            # State/action inputs change what the critic scores, so a resume must match.
+            "input": dict(model_config.get("input", {}) or {}) or None,
             "batch_size": int(data_config.get("loader", {}).get("batch_size", 1)),
             "shuffle": bool(data_config.get("loader", {}).get("shuffle", True)),
             "drop_last": bool(data_config.get("loader", {}).get("drop_last", False)),
@@ -473,6 +497,11 @@ def _run_training(
         optimizer,
         max_updates=max_updates,
         num_samples=len(batches.dataset),
+        value_identity=(
+            batches.dataset.config.to_dict()
+            if isinstance(batches.dataset, ReturnLabeledDataset)
+            else None
+        ),
     )
     logger, log_every_steps = _create_training_logger(
         args,

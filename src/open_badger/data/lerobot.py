@@ -18,11 +18,11 @@ def build_delta_timestamps(
     fps: float,
     observation_keys: Iterable[str],
     tolerance_s: float = DEFAULT_TOLERANCE_S,
-) -> dict[str, list[float]]:
+) -> dict[str, list[float]] | None:
     """Translate horizon/history settings into LeRobot ``delta_timestamps``.
 
     ``action`` receives ``action_horizon`` future offsets starting at the current
-    frame. When ``observation_history_steps > 1``, every observation key receives
+    frame (none when the horizon is zero). When ``observation_history_steps > 1``, every observation key receives
     that many offsets ending at the current frame (oldest first). LeRobot clamps
     out-of-episode offsets to the episode boundary and reports them in
     ``<key>_is_pad``.
@@ -30,8 +30,8 @@ def build_delta_timestamps(
     if fps <= 0:
         raise ValueError("fps must be greater than zero.")
     action_horizon = int(sampling_config.get("action_horizon", 1))
-    if action_horizon < 1:
-        raise ValueError("data.sampling.action_horizon must be at least one.")
+    if action_horizon < 0:
+        raise ValueError("data.sampling.action_horizon must be non-negative.")
     history_steps = int(sampling_config.get("observation_history_steps", 1))
     if history_steps < 1:
         raise ValueError("data.sampling.observation_history_steps must be at least one.")
@@ -43,10 +43,13 @@ def build_delta_timestamps(
         name="data.sampling.action_spacing_seconds",
     )
     # Always request a window, even for horizon one, so batches have a consistent
-    # [horizon, action_dim] chunk and an ``action_is_pad`` mask.
-    delta_timestamps = {
-        "action": [step * action_stride / fps for step in range(action_horizon)]
-    }
+    # [horizon, action_dim] chunk and an ``action_is_pad`` mask. Horizon zero
+    # (e.g. value critics) loads no action chunk at all.
+    delta_timestamps: dict[str, list[float]] = {}
+    if action_horizon > 0:
+        delta_timestamps["action"] = [
+            step * action_stride / fps for step in range(action_horizon)
+        ]
 
     if history_steps > 1:
         history_stride = _frame_stride(
@@ -60,7 +63,7 @@ def build_delta_timestamps(
         ]
         for key in observation_keys:
             delta_timestamps[key] = list(offsets)
-    return delta_timestamps
+    return delta_timestamps or None
 
 
 def open_lerobot_dataset(data_config: Mapping[str, Any]) -> LeRobotDataset:

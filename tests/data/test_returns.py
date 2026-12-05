@@ -1,0 +1,220 @@
+import json
+from pathlib import Path
+
+import pytest
+import torch
+
+from open_badger.data import (
+    OUTCOMES_RELATIVE_PATH,
+    ReturnConfig,
+    ReturnLabeledDataset,
+    classes_to_returns,
+    episode_returns,
+    load_episode_outcomes,
+    open_lerobot_dataset,
+    returns_to_classes,
+)
+from open_badger.training.training import build_training_dataloader
+from scripts import prepare_outcomes, train as train_script
+from synthetic_lerobot import SYNTHETIC_EPISODE_LENGTHS
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REAL_ROOT = REPO_ROOT / "datasets/molmoact2-droid-put-everything-in-box"
+CONFIG = ReturnConfig(num_bins=201, step_penalty=1.0, failure_penalty=600.0, max_episode_length=1200)
+VALUE_CONFIG = {"num_bins": 201, "step_penalty": 1.0, "failure_penalty": 600.0,
+                "max_episode_length": 1200}
+
+
+def test_success_episode_returns_count_down_to_zero():
+    assert episode_returns(4, True, CONFIG).tolist() == [-3.0, -2.0, -1.0, 0.0]
+
+
+def test_failed_episode_returns_include_the_terminal_failure_penalty():
+    assert episode_returns(3, False, CONFIG).tolist() == [-602.0, -601.0, -600.0]
+
+
+def test_returns_to_classes_uses_a_uniform_grid_with_class_zero_best():
+    assert CONFIG.min_return == -1800.0
+    returns = torch.tensor([0.0, -9.0, -900.0, -1800.0, -5000.0, 5.0])
+
+    assert returns_to_classes(returns, CONFIG).tolist() == [0, 1, 100, 200, 200, 0]
+
+
+def test_class_grid_points_round_trip_and_error_is_half_a_bin():
+    classes = torch.arange(CONFIG.num_bins)
+    assert torch.equal(returns_to_classes(classes_to_returns(classes, CONFIG), CONFIG), classes)
+    returns = torch.linspace(CONFIG.min_return, 0.0, 5000)
+    error = (classes_to_returns(returns_to_classes(returns, CONFIG), CONFIG) - returns).abs()
+    assert error.max().item() <= abs(CONFIG.min_return) / (CONFIG.num_bins - 1) / 2 + 1e-3
+
+
+def test_every_frame_of_the_real_horizon_lands_in_range():
+    for success in (True, False):
+        classes = returns_to_classes(episode_returns(1200, success, CONFIG), CONFIG)
+        assert classes.min() >= 0 and classes.max() <= 200
+        assert classes[-1].item() == (0 if success else 67)  # round(600 / 1800 * 200)
+    assert classes[0].item() == 200
+
+
+def test_return_config_validation_and_longest_episode_fallback():
+    with pytest.raises(ValueError, match="num_bins"):
+        ReturnConfig(num_bins=1)
+    with pytest.raises(ValueError, match="failure_penalty"):
+        ReturnConfig(failure_penalty=-1.0)
+    config = ReturnConfig.from_mapping({"max_episode_length": None}, longest_episode=7)
+    assert config.max_episode_length == 7 and config.failure_penalty == 600.0
+
+
+def write_outcomes(path, outcomes):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"episodes": {str(k): {"success": v} for k, v in outcomes.items()}}))
+
+
+def test_load_episode_outcomes_validates_format(tmp_path):
+    write_outcomes(tmp_path / "o.json", {0: True, 1: False})
+    assert load_episode_outcomes(tmp_path / "o.json") == {0: True, 1: False}
+    (tmp_path / "bad.json").write_text(json.dumps({"episodes": {"0": {"success": "yes"}}}))
+    with pytest.raises(ValueError, match="boolean"):
+        load_episode_outcomes(tmp_path / "bad.json")
+    with pytest.raises(FileNotFoundError, match="prepare_outcomes"):
+        load_episode_outcomes(tmp_path / "missing.json")
+
+
+OUTCOMES = {0: True, 1: False, 2: False}
+
+
+def expected_label(episode, frame, config=CONFIG):
+    returns = episode_returns(SYNTHETIC_EPISODE_LENGTHS[episode], OUTCOMES[episode], config)
+    return returns[frame].item(), returns_to_classes(returns[frame], config).item()
+
+
+def test_labels_stay_aligned_under_episode_selection_shuffling_and_workers(synthetic_data_config):
+    config = synthetic_data_config(action_horizon=0)
+    config["source"]["episodes"] = [2, 0]
+    dataset = ReturnLabeledDataset(open_lerobot_dataset(config), OUTCOMES, VALUE_CONFIG)
+    loader = build_training_dataloader(
+        dataset, {"loader": {"batch_size": 3, "num_workers": 2}}, seed=11
+    )
+
+    seen = []
+    for batch in loader:
+        # No action window: LeRobot returns only the current frame's action, unpadded.
+        assert batch["action"].ndim == 2 and "action_is_pad" not in batch
+        for episode, frame, success, value, label in zip(
+            batch["episode_index"].tolist(),
+            batch["frame_index"].tolist(),
+            batch["success"].tolist(),
+            batch["return"].tolist(),
+            batch["return_class"].tolist(),
+            strict=True,
+        ):
+            assert success is OUTCOMES[episode]
+            assert (value, label) == expected_label(episode, frame)
+            seen.append((episode, frame))
+    assert sorted(seen) == [(e, f) for e in (0, 2) for f in range(SYNTHETIC_EPISODE_LENGTHS[e])]
+
+
+def test_wrapper_requires_outcomes_and_a_big_enough_return_range(synthetic_data_config):
+    dataset = open_lerobot_dataset(synthetic_data_config(action_horizon=0))
+    with pytest.raises(ValueError, match="No success/failure outcome"):
+        ReturnLabeledDataset(dataset, {0: True}, VALUE_CONFIG)
+    with pytest.raises(ValueError, match="longer than value.max_episode_length"):
+        ReturnLabeledDataset(dataset, OUTCOMES, {**VALUE_CONFIG, "max_episode_length": 5})
+    resolved = ReturnLabeledDataset(dataset, OUTCOMES, {**VALUE_CONFIG, "max_episode_length": None})
+    assert resolved.config.max_episode_length == max(SYNTHETIC_EPISODE_LENGTHS)
+
+
+def test_prepare_outcomes_writes_the_episode_file(tmp_path, monkeypatch, capsys):
+    (tmp_path / "meta").mkdir()
+    (tmp_path / "meta/info.json").write_text(json.dumps({"total_episodes": 2}))
+    (tmp_path / "results.json").write_text(json.dumps({"tasks": {"env": {"episodes": [
+        {"episode": 0, "success": True}, {"episode": 1, "success": False}]}}}))
+    monkeypatch.setattr("sys.argv", ["prepare_outcomes.py", "--data-root", str(tmp_path)])
+
+    prepare_outcomes.main()
+
+    assert load_episode_outcomes(tmp_path / OUTCOMES_RELATIVE_PATH) == {0: True, 1: False}
+    assert "1/2 successful" in capsys.readouterr().out
+
+
+def test_prepare_outcomes_rejects_mismatched_episode_counts(tmp_path, monkeypatch):
+    (tmp_path / "meta").mkdir()
+    (tmp_path / "meta/info.json").write_text(json.dumps({"total_episodes": 3}))
+    (tmp_path / "results.json").write_text(json.dumps({"tasks": {"env": {"episodes": [
+        {"episode": 0, "success": True}]}}}))
+    monkeypatch.setattr("sys.argv", ["prepare_outcomes.py", "--data-root", str(tmp_path)])
+
+    with pytest.raises(SystemExit):
+        prepare_outcomes.main()
+
+
+def test_critic_job_config_builds_labeled_dataset_through_train_script(
+    tmp_path, synthetic_lerobot_root
+):
+    write_outcomes(synthetic_lerobot_root / OUTCOMES_RELATIVE_PATH, OUTCOMES)
+    data_yaml = tmp_path / "data.yaml"
+    data_yaml.write_text(json.dumps({
+        "source": {"backend": "local", "dataset_id": "test/synthetic",
+                   "root": str(synthetic_lerobot_root)},
+        "features": {"image_keys": []},
+        "sampling": {"action_horizon": 0},
+        "loader": {"batch_size": 2, "num_workers": 0},
+    }))
+    job_yaml = tmp_path / "job.yaml"
+    job_yaml.write_text(json.dumps({
+        "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml"),
+                  "strategy": "head_only"},
+        "data": {"config": str(data_yaml)},
+    }))
+    args = train_script._build_parser().parse_args(["--config", str(job_yaml), "--episodes", "1"])
+
+    model_config, _, dataset, metadata = train_script._prepare_training_data(args)
+
+    assert isinstance(dataset, ReturnLabeledDataset)
+    assert model_config["model"]["name"] == "recap_value_critic"
+    assert model_config["finetuning"]["selected_strategy"] == "head_only"
+    assert len(dataset) == metadata.total_frames == SYNTHETIC_EPISODE_LENGTHS[1]
+    shipped = ReturnConfig.from_mapping(model_config["value"])
+    assert dataset.config == shipped
+    assert dataset[0]["return_class"].item() == expected_label(1, 0, shipped)[1]
+
+
+def test_shipped_critic_configs_compose():
+    from open_badger.training.training import load_training_config
+
+    model_config, data_config = load_training_config(
+        REPO_ROOT / "configs/training/train_value_critic.yaml"
+    )
+
+    value = model_config["value"]
+    assert (value["num_bins"], value["failure_penalty"], value["max_episode_length"]) == (
+        201, 1200.0, 1200,
+    )
+    # Every failure frame is worse than every possible success frame.
+    assert -value["failure_penalty"] <= -(value["max_episode_length"] - 1)
+    assert data_config["sampling"]["action_horizon"] == 10
+    assert model_config["input"]["use_actions"] is True and model_config["input"]["use_state"] is True
+    assert len(data_config["features"]["image_keys"]) == 3
+    assert model_config["finetuning"]["strategies"]["head_only"]["train_backbone"] is False
+
+
+@pytest.mark.skipif(not (REAL_ROOT / "meta/episode_outcomes.json").is_file(),
+                    reason="DROID dataset or its outcomes file is not present.")
+def test_real_dataset_outcomes_match_episode_lengths_and_label_ranges():
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    from open_badger.data.returns import selected_episode_lengths
+
+    dataset = LeRobotDataset("local", root=REAL_ROOT)
+    spans = selected_episode_lengths(dataset)
+    results = json.loads((REAL_ROOT / "results.json").read_text())["tasks"]
+    episodes = next(iter(results.values()))["episodes"]
+    outcomes = load_episode_outcomes(REAL_ROOT / OUTCOMES_RELATIVE_PATH)
+
+    assert {e["episode"]: e["steps"] for e in episodes} == {e: n for e, (_, n) in spans.items()}
+    assert outcomes == {e["episode"]: e["success"] for e in episodes}
+    labeled = ReturnLabeledDataset(dataset, outcomes, VALUE_CONFIG)
+    assert labeled._classes.min() >= 0 and labeled._classes.max() <= 200
+    last_success = next(e for e, ok in outcomes.items() if ok)
+    start, length = spans[last_success]
+    assert labeled._classes[start + length - 1].item() == 0
