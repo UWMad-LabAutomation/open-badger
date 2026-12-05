@@ -490,3 +490,49 @@ def test_success_mass_metric_is_skipped_without_a_fixed_episode_length():
     metrics = model.compute_metrics(make_batch(), {"logits": probabilities.log(), "probabilities": probabilities})
 
     assert "pred_success_mass" not in metrics
+
+
+def test_audit_reports_lora_coverage_and_a_clean_bill_of_health():
+    from open_badger.training.audit import format_report, summarize_optimizer, summarize_parameters
+
+    model = make_lora_critic(dtype=torch.bfloat16)
+    model.config["finetuning"]["optimizer"]["lora_learning_rate"] = 1e-4
+
+    summary = summarize_parameters(model)
+    optimizer = summarize_optimizer(torch.optim.AdamW(model.optimizer_parameter_groups()), model)
+
+    categories = summary["categories"]
+    assert categories["vision"]["trainable"] == 0 and categories["base"]["trainable"] == 0
+    assert categories["lora"]["params"] == categories["lora"]["trainable"] > 0
+    assert categories["lora"]["dtypes"] == {"float32"} and categories["value_head"]["dtypes"] == {"float32"}
+    assert categories["base"]["dtypes"] == {"bfloat16"}
+    assert summary["lora_modules"] == {"gate_proj": 1, "q_proj": 1}  # the vision q_proj is not adapted
+    assert summary["trainable"] == categories["lora"]["trainable"] + categories["value_head"]["trainable"]
+    assert summary["violations"] == [] and optimizer["problems"] == []
+    assert sorted(g["lr"] for g in optimizer["groups"]) == [5e-5, 1e-4]
+    report = format_report(summary, optimizer)
+    assert "checks: OK" in report and "lora" in report and "% trainable" in report
+
+
+def test_audit_flags_a_leaky_lora_setup_and_a_broken_optimizer():
+    from open_badger.training.audit import summarize_optimizer, summarize_parameters
+
+    model = make_lora_critic()
+    model.backbone.base_model.model.visual.q_proj.weight.requires_grad_(True)  # vision leaks into training
+
+    summary = summarize_parameters(model)
+
+    assert any("vision parameters train in lora mode" in v for v in summary["violations"])
+    partial = torch.optim.AdamW([p for n, p in model.named_parameters() if n.startswith("value_head")])
+    problems = summarize_optimizer(partial, model)["problems"]
+    assert problems == ["optimizer parameters do not match the trainable parameters"]
+
+
+def test_audit_collapses_repeated_image_tokens_for_readable_prompts():
+    from open_badger.training.audit import collapse_repeats
+
+    text = "<|vision_start|>" + "<|image_pad|>" * 64 + "<|vision_end|>Task: x <|image_pad|>"
+
+    assert collapse_repeats(text, "<|image_pad|>") == (
+        "<|vision_start|><|image_pad|>x64<|vision_end|>Task: x <|image_pad|>"
+    )

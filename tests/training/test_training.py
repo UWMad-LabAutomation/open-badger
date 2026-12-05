@@ -536,3 +536,40 @@ def test_train_requires_a_validation_interval():
             ToyModel(), [{"input": torch.tensor([1.0]), "target": torch.tensor([1.0])}],
             torch.optim.SGD(ToyModel().parameters(), lr=0.1), max_steps=1, validate=lambda: {},
         )
+
+
+def test_max_updates_resolution_prefers_steps_then_epochs_then_config():
+    from types import SimpleNamespace
+
+    from scripts.train import _resolve_max_updates
+
+    def resolve(max_steps=None, epochs=None, config=None, batches=1135, accumulation=1):
+        args = SimpleNamespace(max_steps=max_steps, epochs=epochs)
+        return _resolve_max_updates(
+            args, config or {}, batches_per_epoch=batches, gradient_accumulation_steps=accumulation
+        )
+
+    assert resolve(max_steps=50, epochs=4, config={"epochs": 9}) == 50       # explicit steps win
+    assert resolve(epochs=4) == 4540                                          # CLI epochs
+    assert resolve(config={"epochs": 4, "max_steps": 7}) == 4540              # config epochs
+    assert resolve(config={"epochs": None, "max_steps": 7}) == 7              # steps fallback
+    assert resolve(epochs=0.5) == 568                                         # ceil(567.5)
+    assert resolve(epochs=2, batches=10, accumulation=4) == 5                 # 20 batches / 4
+    with pytest.raises(ValueError, match="positive"):
+        resolve(epochs=0)
+    with pytest.raises(ValueError, match="positive"):
+        resolve(max_steps=0)
+    with pytest.raises(ValueError, match="Set --max-updates"):
+        resolve(config={"epochs": None, "max_steps": None})
+
+
+def test_gpu_memory_metric_is_empty_without_cuda_and_reports_gb_with_it(monkeypatch):
+    from open_badger.training import training
+
+    assert training._gpu_memory_metrics(None) == {}
+    assert training._gpu_memory_metrics(torch.device("cpu")) == {}
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda device: 3_500_000_000)
+    assert training._gpu_memory_metrics(torch.device("cuda:0")) == {
+        "train/gpu_peak_allocated_gb": 3.5
+    }

@@ -296,6 +296,7 @@ def train(
                 # Time spent waiting for the DataLoader; near update_time_seconds means
                 # data loading (video decoding) is the bottleneck, not the GPU.
                 "train/data_wait_seconds": data_wait,
+                **_gpu_memory_metrics(target_device),
                 **{
                     f"train/{name}": value
                     for name, value in last_metrics.items()
@@ -380,6 +381,13 @@ def _dataloader_stream(
         else:
             yield from loader
         epoch += 1
+
+
+def _gpu_memory_metrics(device: torch.device | None) -> dict[str, float]:
+    """Peak GPU memory allocated so far (GB); empty without CUDA."""
+    if device is None or device.type != "cuda" or not torch.cuda.is_available():
+        return {}
+    return {"train/gpu_peak_allocated_gb": torch.cuda.max_memory_allocated(device) / 1e9}
 
 
 def _place_batch(model: nn.Module, batch: Any, device: torch.device | None) -> Any:

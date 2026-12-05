@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -159,7 +160,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--max-steps",
         dest="max_steps",
         type=int,
-        help="Target total number of training updates (not epochs).",
+        help="Target total number of training updates (not epochs). Takes precedence over --epochs.",
+    )
+    parser.add_argument(
+        "--epochs",
+        type=float,
+        help="Train for this many passes over the training frames (converted to updates). "
+        "Overrides training.epochs / training.max_steps in the model config.",
     )
     parser.add_argument(
         "--checkpoint-dir",
@@ -563,6 +570,33 @@ def _create_training_logger(
     return logger, log_every_steps
 
 
+def _resolve_max_updates(
+    args: argparse.Namespace,
+    model_training: Mapping[str, Any],
+    *,
+    batches_per_epoch: int,
+    gradient_accumulation_steps: int,
+) -> int:
+    """Total optimizer updates: --max-updates, else --epochs, else config epochs, else max_steps."""
+    epochs = args.epochs if args.epochs is not None else model_training.get("epochs")
+    if args.max_steps is not None:
+        max_updates = args.max_steps
+    elif epochs is not None:
+        if float(epochs) <= 0:
+            raise ValueError("epochs must be positive.")
+        # An update consumes `gradient_accumulation_steps` batches.
+        max_updates = math.ceil(float(epochs) * batches_per_epoch / gradient_accumulation_steps)
+    elif model_training.get("max_steps") is not None:
+        max_updates = int(model_training["max_steps"])
+    else:
+        raise ValueError(
+            "Set --max-updates, --epochs, training.epochs or training.max_steps."
+        )
+    if max_updates < 1:
+        raise ValueError("The number of training updates must be positive.")
+    return max_updates
+
+
 def _run_training(
     args: argparse.Namespace,
     model_config: Mapping[str, Any],
@@ -577,13 +611,13 @@ def _run_training(
     model_training = model_config.get("training", {}) or {}
     optimizer_config = (model_config.get("finetuning", {}) or {}).get("optimizer", {}) or {}
     optimizer = build_optimizer(model, model_config)
-    max_updates = (
-        args.max_steps
-        if args.max_steps is not None
-        else int(model_training.get("max_steps", 1))
+    max_updates = _resolve_max_updates(
+        args,
+        model_training,
+        batches_per_epoch=len(batches),
+        gradient_accumulation_steps=int(model_training.get("gradient_accumulation_steps", 1)),
     )
-    if max_updates < 1:
-        raise ValueError("training.max_steps must be positive.")
+    print(f"Training for {max_updates} updates ({len(batches)} batches per epoch).")
 
     model_name = str((model_config.get("model", {}) or {}).get("name", "model"))
     checkpoint_manager, start_update, save_every_steps = _prepare_checkpointing(
