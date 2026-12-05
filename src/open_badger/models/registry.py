@@ -283,6 +283,11 @@ class MolmoAct2(Model):
         self.history_length = int(data_sampling_cfg.get("observation_history_steps", 1))
         if self.history_length < 1:
             raise ValueError("`data.sampling.observation_history_steps` must be >= 1.")
+        # LeRobot marks action steps past the episode end (clamped copies of the
+        # final action) in `action_is_pad`. Exclude them from the flow-matching loss.
+        self.mask_action_horizon_padding = bool(
+            training_cfg.get("mask_action_horizon_padding", True)
+        )
 
         state_dim = int(data_features_cfg.get("state_dim") or 0)
         self.state_dim = state_dim
@@ -461,7 +466,9 @@ class MolmoAct2(Model):
             )
         if self.history_length != 1:
             raise NotImplementedError(
-                "MolmoAct2 frame history is not yet assembled by the universal data loader."
+                "The pinned LeRobot MolmoAct2 policy consumes a single observation frame "
+                "(observation_delta_indices is None); set "
+                "data.sampling.observation_history_steps to 1."
             )
 
         prepared = dict(batch)
@@ -481,6 +488,7 @@ class MolmoAct2(Model):
             if require_action:
                 raise KeyError("MolmoAct2 training batches require an 'action' chunk.")
             prepared.pop("action", None)
+            prepared.pop("action_is_pad", None)
         else:
             action_tensor = torch.as_tensor(action, dtype=torch.float32)
             if action_tensor.ndim != 3:
@@ -499,6 +507,15 @@ class MolmoAct2(Model):
                     f"{self.max_action_dim}."
                 )
             prepared["action"] = action_tensor
+            action_is_pad = prepared.get("action_is_pad")
+            if action_is_pad is not None:
+                action_is_pad = torch.as_tensor(action_is_pad, dtype=torch.bool)
+                if action_is_pad.shape != action_tensor.shape[:2]:
+                    raise ValueError(
+                        "Expected action_is_pad with shape [batch, horizon] = "
+                        f"{tuple(action_tensor.shape[:2])}, got {tuple(action_is_pad.shape)}."
+                    )
+                prepared["action_is_pad"] = action_is_pad
 
         for image_key in self.image_keys:
             image = prepared.get(image_key)
@@ -510,6 +527,16 @@ class MolmoAct2(Model):
         processed = self.preprocessor(prepared)
         if not isinstance(processed, Mapping):
             raise TypeError("The official MolmoAct2 preprocessor must return a mapping.")
+        action_is_pad = prepared.get("action_is_pad")
+        if action_is_pad is not None and self.mask_action_horizon_padding:
+            # The pinned packing step always emits an all-False horizon mask, so
+            # clamped episode-end actions would be supervised as real targets.
+            # Restore LeRobot's mask; the policy then excludes those steps from
+            # the loss and from action-expert attention.
+            processed = dict(processed)
+            target = processed.get("action")
+            device = target.device if torch.is_tensor(target) else self.device
+            processed["action_horizon_is_pad"] = action_is_pad.to(device=device)
         return processed
 
     def predict_action_chunk_from_batch(

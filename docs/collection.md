@@ -169,8 +169,7 @@ One six-joint arm plus gripper produces seven state/action dimensions.
 
 Use the exported directory with `scripts/prepare_dataset.py` to compute any
 missing quantile statistics, then `scripts/train.py --backend local` with the
-same dataset ID, dataset root, and the actual camera keys. Choose a new manifest
-directory for the newly collected dataset. Existing SO100 manifests are unrelated.
+same dataset ID, dataset root, and the actual camera keys.
 
 ## Current scope and validation
 

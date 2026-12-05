@@ -7,13 +7,13 @@ The current integration focus is supervised fine-tuning with MolmoAct2.
 
 ## Current status
 
-- A canonical data schema and LeRobot v3 reader normalize dataset metadata and
-  provide direct frame references.
-- Valid training-example references are streamed to a Parquet manifest. The
-  manifest stores frame addresses and action-chunk offsets, not decoded tensors.
-- The manifest-backed loader resolves observations and action chunks lazily.
-  Parquet row groups are divided among workers so they do not all scan the whole
-  manifest.
+- Training reads the official `LeRobotDataset` directly. Action chunks and
+  optional observation history come from LeRobot's native `delta_timestamps`
+  temporal queries, configured by `data.sampling`. Windows never cross episode
+  boundaries: out-of-episode steps are clamped to the episode edge and flagged
+  in `<key>_is_pad`, so every frame (including terminal frames) is a sample.
+- Batches come from a standard PyTorch `DataLoader` with a global, seeded
+  per-epoch shuffle over all frames and any number of workers.
 - The MolmoAct2 adapter uses LeRobot's official preprocessing pipeline for
   normalization, camera/text input preparation, and action formatting.
 - `scripts/train.py` composes the job, model, and data YAML configs. It supports
@@ -80,7 +80,6 @@ Then run an action-prediction smoke test:
   --episodes 0 \
   --image-keys observation.images.top \
   --normalize-gripper \
-  --manifest-dir /workspace/open-badger/outputs/manifests/00ri-so100-test-ep0 \
   --batch-size 1 \
   --num-workers 1 \
   --vla-inference-smoke-test
@@ -117,10 +116,10 @@ container. The wrapper forwards it without writing the key to the repository.
 Use `--wandb-mode offline` to save a local W&B run under `outputs/wandb`.
 
 `--max-updates` (also available as `--max-steps`) is the target number of
-training updates; the loader repeats the
-manifest if it is exhausted before that count. With the current 564-example
-manifest, batch size 1, and gradient accumulation 1, `--max-updates 564` consumes
-one full manifest pass. The model YAML's current default is 50,000 updates, so
+training updates; the loader starts a new, reshuffled epoch whenever the
+dataset is exhausted. One epoch is `ceil(frames / batch_size)` batches; for
+`00ri/so100_test` episode 0 (573 frames), batch size 1, and gradient
+accumulation 1, `--max-updates 573` is one pass. The model YAML's current default is 50,000 updates, so
 set the update limit explicitly for a bounded end-to-end training trial.
 
 Training saves a checkpoint every `training.checkpointing.save_every_steps`
@@ -137,10 +136,45 @@ not yet a standalone PEFT deployment bundle. Only the newest
 Resume from the latest checkpoint in that run directory with
 `--resume-from latest`, or pass a specific checkpoint directory. When resuming,
 the update limit is still the target total, not the number of additional
-training updates. To restore the exact position in the current iterable
-manifest loader, resume with at most one data-loader worker or use batch size 1;
-other multi-worker, multi-example batches are rejected rather than silently
-replaying the wrong part of the manifest.
+training updates. Epoch `e` is shuffled with `training.seed + e`, so a resumed
+run continues at exactly the next unseen batch without decoding the skipped
+samples, for any worker count. The checkpoint identity records the selected
+episodes, sample count, batch size, shuffle/drop-last settings, accumulation
+steps, seed, and sampling config; resuming with any of them changed is rejected.
+
+## Padded action steps
+
+Near an episode end, `action_is_pad` marks chunk steps beyond the last frame.
+The pinned LeRobot MolmoAct2 processor resets its horizon mask to all-false (it
+supervises the clamped final action). Open Badger restores LeRobot's mask so
+padded steps are excluded from the flow-matching loss and action-expert
+attention. Set `finetuning.mask_action_horizon_padding: false` in the model
+config to reproduce the upstream behavior.
+
+## Adding per-frame supervision
+
+RL targets (success labels, Monte Carlo returns, return bins, advantages) can be
+attached with a small map-style `Dataset` wrapper around the `LeRobotDataset`
+without changing retrieval. Key the targets by the item's absolute `index`
+(stable under episode selection, shuffling, and worker sharding):
+
+```python
+class FrameSupervision(torch.utils.data.Dataset):
+    def __init__(self, dataset, targets):  # targets: {absolute index: {name: tensor}}
+        self.dataset, self.targets = dataset, targets
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def __getitem__(self, idx):
+        item = self.dataset[idx]
+        item.update(self.targets[int(item["index"])])
+        return item
+```
+
+Pass the wrapper to `build_training_dataloader()`. Episode boundaries for
+computing returns are in `dataset.meta.episodes` (`dataset_from_index`,
+`dataset_to_index`).
 
 ## MolmoAct2 fine-tuning strategies
 
@@ -170,7 +204,8 @@ and `action_expert_learning_rate` to the corresponding parameters.
 - [`configs/models/vla/molmoact2.yaml`](configs/models/vla/molmoact2.yaml)
   contains the checkpoint, runtime, action limits, and training settings.
 - [`configs/data/data_reader.yaml`](configs/data/data_reader.yaml) contains the
-  data source, sampling, manifest, and loader settings.
+  dataset source/episode selection, cameras, normalization, temporal sampling
+  (action horizon/spacing, observation history), and DataLoader settings.
 
 `scripts/train.py --help` lists command-line overrides, including dataset root,
 episodes, camera keys, gripper normalization, batch size, and worker count.
@@ -188,8 +223,9 @@ episodes, camera keys, gripper normalization, batch size, and worker count.
 - `runtime.backend`, `runtime.requires_grad`, and the `optimization` block are
   placeholders and do not affect execution. Trainable parameters are selected
   by the model's fine-tuning strategy.
-- MolmoAct2 history windows beyond one observation frame are not yet assembled
-  by the universal loader.
+- Observation history (`data.sampling.observation_history_steps > 1`) is
+  retrieved by the loader, but the pinned MolmoAct2 policy consumes a single
+  frame, so MolmoAct2 rejects history greater than one.
 
 ## Repository layout
 
@@ -197,7 +233,7 @@ episodes, camera keys, gripper normalization, batch size, and worker count.
 configs/                 Model, data, training, launch, and distributed settings
 scripts/                 Training entry point and cloud-job scaffolding
 src/open_badger/
-├── data/                Schemas, readers, sampling, manifests, and datasets
+├── data/                Native LeRobotDataset opening, metadata, and stats preparation
 ├── inference/           Inference scaffolding
 ├── logging/             Logging scaffolding
 ├── models/              Model registry and MolmoAct2 adapter

@@ -11,7 +11,6 @@ def make_metadata():
     return DatasetMetadata(
         dataset_id="demo/dataset",
         revision="rev-1",
-        format_version="v3",
         fps=10.0,
         total_frames=2,
         total_episodes=1,
@@ -24,7 +23,6 @@ def make_metadata():
                 "observation.images.front", "image", (3, 2, 2), "uint8"
             ),
         },
-        episode_lengths={0: 2},
         stats={"observation.state": {}, "action": {}},
     )
 
@@ -47,6 +45,8 @@ def make_uninitialized_model():
     model.max_action_dim = 32
     model.action_horizon = 2
     model.history_length = 1
+    model.mask_action_horizon_padding = True
+    model.device = torch.device("cpu")
     model.norm_tag = None
     model.preprocessor = None
     model.postprocessor = None
@@ -142,3 +142,93 @@ def test_observation_preprocessing_and_action_prediction_need_no_target(monkeypa
     assert "action" not in observed
     assert observed["observation.images.front"].dtype == torch.float32
     assert torch.all(observed["observation.images.front"] == 1.0)
+
+
+def configure_recording_model(monkeypatch):
+    import lerobot.policies
+
+    observed = {}
+
+    def processor(batch):
+        observed.update(batch)
+        # Mirror the pinned packing step, which always emits an all-False mask.
+        return {**batch, "action_horizon_is_pad": torch.zeros(batch["action"].shape[:2], dtype=torch.bool)}
+
+    monkeypatch.setattr(
+        lerobot.policies,
+        "make_pre_post_processors",
+        lambda *args, **kwargs: (processor, object()),
+    )
+    model = make_uninitialized_model()
+    model.configure_dataset(make_metadata())
+    return model, observed
+
+
+def padded_batch():
+    return {
+        "observation.state": torch.zeros(2, 2),
+        "observation.images.front": torch.zeros(2, 3, 2, 2),
+        "action": torch.ones(2, 2, 2),
+        "action_is_pad": torch.tensor([[False, False], [False, True]]),
+        "task": ["pick", "pick"],
+    }
+
+
+def test_native_action_padding_mask_reaches_policy_loss_mask(monkeypatch):
+    model, observed = configure_recording_model(monkeypatch)
+
+    processed = model.preprocess_batch(padded_batch())
+
+    assert observed["action_is_pad"].tolist() == [[False, False], [False, True]]
+    assert processed["action_horizon_is_pad"].tolist() == [[False, False], [False, True]]
+
+
+def test_action_padding_mask_can_reproduce_upstream_supervision(monkeypatch):
+    model, _ = configure_recording_model(monkeypatch)
+    model.mask_action_horizon_padding = False
+
+    processed = model.preprocess_batch(padded_batch())
+
+    assert not processed["action_horizon_is_pad"].any()
+
+
+def test_action_padding_mask_must_match_action_chunk(monkeypatch):
+    model, _ = configure_recording_model(monkeypatch)
+    batch = padded_batch()
+    batch["action_is_pad"] = torch.zeros(2, 3, dtype=torch.bool)
+
+    with pytest.raises(ValueError, match="action_is_pad"):
+        model.preprocess_batch(batch)
+
+
+def test_observation_only_prediction_ignores_action_padding_mask(monkeypatch):
+    import lerobot.policies
+
+    observed = {}
+    monkeypatch.setattr(
+        lerobot.policies,
+        "make_pre_post_processors",
+        lambda *args, **kwargs: (lambda batch: observed.update(batch) or batch, object()),
+    )
+    model = make_uninitialized_model()
+    model.configure_dataset(make_metadata())
+    batch = padded_batch()
+    del batch["action"]
+
+    model.preprocess_observation_batch(batch)
+
+    assert "action_is_pad" not in observed
+
+
+def test_pinned_policy_loss_mask_zeroes_padded_action_steps():
+    from lerobot.policies.molmoact2.modeling_molmoact2 import MolmoAct2Policy
+
+    # [batch, flow_timesteps, horizon, action_dim]
+    loss = torch.ones(2, 3, 2, 4)
+    masked = MolmoAct2Policy._apply_action_chunk_padding_mask(
+        loss, torch.tensor([[False, False], [False, True]])
+    )
+
+    assert masked[0].sum().item() == 3 * 2 * 4
+    assert masked[1, :, 0].sum().item() == 3 * 4
+    assert masked[1, :, 1].sum().item() == 0

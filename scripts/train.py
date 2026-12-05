@@ -9,69 +9,19 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from torch.utils.data import DataLoader, Dataset
 
-from open_badger.data import LeRobotReader, ParquetManifest, SampleManifest
+from open_badger.data import DatasetMetadata, open_lerobot_dataset
 from open_badger.logging import ExperimentLogger, default_run_name
 from open_badger.training.checkpointing import TrainingCheckpointManager
 from open_badger.training.training import (
     build_model,
     build_optimizer,
+    build_training_dataloader,
     load_training_config,
     seed_training,
-    train_from_manifest,
+    train,
 )
-
-
-def _manifest_directory(
-    configured_directory: str | None,
-    dataset_id: str,
-    revision: str,
-    *,
-    repository_root: Path,
-) -> Path:
-    if configured_directory:
-        return Path(configured_directory).expanduser().resolve()
-    safe_id = re.sub(r"[^A-Za-z0-9._-]+", "_", dataset_id)
-    safe_revision = re.sub(r"[^A-Za-z0-9._-]+", "_", revision)
-    return repository_root / "outputs" / "manifests" / safe_id / safe_revision
-
-
-def _load_or_build_manifest(
-    reader: LeRobotReader,
-    data_config: Mapping[str, Any],
-    directory: Path,
-) -> ParquetManifest:
-    manifest_config = data_config.get("manifest", {}) or {}
-    if directory.joinpath("manifest.json").is_file() and not manifest_config.get("rebuild", False):
-        manifest = ParquetManifest.read(directory)
-        metadata = reader.metadata()
-        if (
-            manifest.metadata.dataset_id != metadata.dataset_id
-            or manifest.metadata.revision != metadata.revision
-        ):
-            raise ValueError(
-                "Cached manifest dataset identity does not match the opened dataset. "
-                "Set manifest.rebuild=true or choose another manifest directory."
-            )
-        if len(manifest):
-            first_example = next(iter(manifest))
-            if first_example.sample.dataset_index is None:
-                raise ValueError(
-                    "Cached manifest predates direct dataset indices. "
-                    "Set manifest.rebuild=true to regenerate it."
-                )
-        return manifest
-
-    sampling = data_config.get("sampling", {}) or {}
-    return SampleManifest.build_parquet(
-        reader,
-        directory,
-        action_horizon=int(sampling.get("action_horizon", 1)),
-        action_spacing_seconds=sampling.get("action_spacing_seconds"),
-        observation_history_seconds=float(sampling.get("observation_history_seconds", 0.0)),
-        drop_incomplete_horizons=bool(sampling.get("drop_incomplete_horizons", True)),
-        write_batch_size=int(manifest_config.get("write_batch_size", 4096)),
-    )
 
 
 def _run_vla_smoke_test(model: torch.nn.Module, batches: Any) -> None:
@@ -79,7 +29,7 @@ def _run_vla_smoke_test(model: torch.nn.Module, batches: Any) -> None:
     try:
         batch = next(iter(batches))
     except StopIteration as exc:
-        raise ValueError("The training manifest produced no batches.") from exc
+        raise ValueError("The training dataset produced no batches.") from exc
 
     with torch.no_grad():
         result = model.training_step(batch)
@@ -104,8 +54,13 @@ def _run_vla_inference_smoke_test(model: torch.nn.Module, batches: Any) -> None:
     try:
         batch = next(iter(batches))
     except StopIteration as exc:
-        raise ValueError("The VLA inference manifest produced no batches.") from exc
+        raise ValueError("The VLA inference dataset produced no batches.") from exc
 
+    # Predict from observations only; drop the supervised target and its mask.
+    if isinstance(batch, Mapping):
+        batch = {
+            key: value for key, value in batch.items() if key not in {"action", "action_is_pad"}
+        }
     with torch.inference_mode():
         actions = predict_from_batch(batch)
     if not torch.is_tensor(actions) or actions.ndim != 3:
@@ -169,7 +124,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Override data.embodiment.normalize_gripper.",
     )
     parser.add_argument("--revision", help="Override data.source.revision.")
-    parser.add_argument("--manifest-dir", type=Path, help="Override data.manifest.directory.")
     parser.add_argument("--strategy", help="Override the configured fine-tuning strategy.")
     parser.add_argument(
         "--action-expert-only",
@@ -259,7 +213,7 @@ def _apply_gradient_checkpointing_override(
 
 def _prepare_training_data(
     args: argparse.Namespace,
-) -> tuple[dict[str, Any], dict[str, Any], LeRobotReader, Any, ParquetManifest, Path]:
+) -> tuple[dict[str, Any], dict[str, Any], Dataset, DatasetMetadata]:
     model_config, data_config = load_training_config(args.config, strategy=args.strategy)
     _apply_gradient_checkpointing_override(model_config, args.gradient_checkpointing)
     model_training = model_config.get("training", {}) or {}
@@ -271,6 +225,10 @@ def _prepare_training_data(
         finetuning_config["action_expert_only"] = args.action_expert_only
     model_config["finetuning"] = finetuning_config
     source = dict(data_config.get("source", {}) or {})
+    if args.dataset_id is not None:
+        source["dataset_id"] = args.dataset_id
+    if args.revision is not None:
+        source["revision"] = args.revision
     if args.backend is not None:
         source["backend"] = args.backend
     if args.data_root is not None:
@@ -285,42 +243,12 @@ def _prepare_training_data(
         embodiment_config["normalize_gripper"] = args.normalize_gripper
         data_config["embodiment"] = embodiment_config
 
-    backend = str(source.get("backend", "huggingface")).lower()
-    if backend not in {"huggingface", "local"}:
-        raise ValueError(f"Data source backend {backend!r} is not implemented.")
-    dataset_id = args.dataset_id or source.get("dataset_id")
-    if not dataset_id:
-        raise ValueError(
-            "Set data.source.dataset_id in the data config or pass --dataset-id."
-        )
-    revision = args.revision or source.get("revision")
-    reader = LeRobotReader(
-        str(dataset_id),
-        root=source.get("root"),
-        episodes=source.get("episodes"),
-        revision=revision,
-        video_backend=source.get("video_backend"),
-        download_videos=bool(source.get("download_videos", True)),
-    )
-    metadata = reader.metadata()
-
-    manifest_config = dict(data_config.get("manifest", {}) or {})
-    manifest_directory = args.manifest_dir or _manifest_directory(
-        manifest_config.get("directory"),
-        metadata.dataset_id,
-        metadata.revision,
-        repository_root=Path(__file__).resolve().parents[1],
-    )
-    manifest_config["directory"] = str(manifest_directory)
-    data_config["manifest"] = manifest_config
-    manifest = _load_or_build_manifest(reader, data_config, manifest_directory)
-    if len(manifest) == 0:
-        raise ValueError(
-            "The manifest contains no valid training examples. Check action horizon, "
-            "episode lengths, and action spacing."
-        )
+    dataset = open_lerobot_dataset(data_config)
+    if len(dataset) == 0:
+        raise ValueError("The selected dataset episodes contain no frames.")
+    metadata = DatasetMetadata.from_lerobot(dataset)
     model_config["data"] = data_config
-    return model_config, data_config, reader, metadata, manifest, manifest_directory
+    return model_config, data_config, dataset, metadata
 
 
 def _apply_loader_overrides(args: argparse.Namespace, data_config: dict[str, Any]) -> None:
@@ -339,15 +267,21 @@ def _apply_loader_overrides(args: argparse.Namespace, data_config: dict[str, Any
             loader_config["persistent_workers"] = False
 
 
+def _selected_episodes(data_config: Mapping[str, Any]) -> list[int] | None:
+    episodes = (data_config.get("source", {}) or {}).get("episodes")
+    return None if episodes is None else sorted({int(episode) for episode in episodes})
+
+
 def _prepare_checkpointing(
     args: argparse.Namespace,
     model_config: Mapping[str, Any],
     data_config: Mapping[str, Any],
-    metadata: Any,
+    metadata: DatasetMetadata,
     model: torch.nn.Module,
     optimizer: torch.optim.Optimizer,
     *,
     max_updates: int,
+    num_samples: int,
 ) -> tuple[TrainingCheckpointManager, int, int]:
     model_training = model_config.get("training", {}) or {}
     checkpointing_config = dict(model_training.get("checkpointing", {}) or {})
@@ -405,8 +339,13 @@ def _prepare_checkpointing(
             "action_horizon": int(data_config.get("sampling", {}).get("action_horizon", 1)),
             "action_dim": checkpoint_action_dim,
             "image_keys": list(data_config.get("features", {}).get("image_keys", ())),
+            # Resume reconstructs the shuffled sample order from these values,
+            # so any change would silently replay or skip data.
+            "episodes": _selected_episodes(data_config),
+            "num_samples": num_samples,
             "batch_size": int(data_config.get("loader", {}).get("batch_size", 1)),
-            "num_workers": int(data_config.get("loader", {}).get("num_workers", 0)),
+            "shuffle": bool(data_config.get("loader", {}).get("shuffle", True)),
+            "drop_last": bool(data_config.get("loader", {}).get("drop_last", False)),
             "gradient_accumulation_steps": int(
                 model_training.get("gradient_accumulation_steps", 1)
             ),
@@ -437,8 +376,7 @@ def _create_training_logger(
     args: argparse.Namespace,
     model_config: Mapping[str, Any],
     data_config: Mapping[str, Any],
-    metadata: Any,
-    manifest: ParquetManifest,
+    metadata: DatasetMetadata,
     *,
     model_name: str,
     max_updates: int,
@@ -488,7 +426,6 @@ def _create_training_logger(
                 "revision": metadata.revision,
                 "frames": metadata.total_frames,
                 "episodes": metadata.total_episodes,
-                "manifest_examples": len(manifest),
             },
             "training": {
                 "max_updates": max_updates,
@@ -509,10 +446,11 @@ def _run_training(
     args: argparse.Namespace,
     model_config: Mapping[str, Any],
     data_config: Mapping[str, Any],
-    reader: LeRobotReader,
-    metadata: Any,
-    manifest: ParquetManifest,
+    metadata: DatasetMetadata,
+    batches: DataLoader,
     model: torch.nn.Module,
+    *,
+    shuffle_seed: int,
 ) -> None:
     model_training = model_config.get("training", {}) or {}
     optimizer_config = (model_config.get("finetuning", {}) or {}).get("optimizer", {}) or {}
@@ -534,24 +472,22 @@ def _run_training(
         model,
         optimizer,
         max_updates=max_updates,
+        num_samples=len(batches.dataset),
     )
     logger, log_every_steps = _create_training_logger(
         args,
         model_config,
         data_config,
         metadata,
-        manifest,
         model_name=model_name,
         max_updates=max_updates,
         start_update=start_update,
     )
     try:
-        result = train_from_manifest(
+        result = train(
             model,
-            reader,
-            manifest,
+            batches,
             optimizer,
-            data_config=data_config,
             max_steps=max_updates,
             gradient_accumulation_steps=int(
                 model_training.get("gradient_accumulation_steps", 1)
@@ -565,6 +501,7 @@ def _run_training(
             checkpoint_callback=lambda update: checkpoint_manager.save(
                 model, optimizer, step=update
             ),
+            shuffle_seed=shuffle_seed,
         )
     finally:
         logger.close()
@@ -575,19 +512,12 @@ def _run_training(
 
 def main() -> None:
     args = _build_parser().parse_args()
-    (
-        model_config,
-        data_config,
-        reader,
-        metadata,
-        manifest,
-        manifest_directory,
-    ) = _prepare_training_data(args)
+    model_config, data_config, dataset, metadata = _prepare_training_data(args)
     _apply_loader_overrides(args, data_config)
     model = build_model(
         model_config,
         dataset_metadata=metadata,
-        native_metadata=reader.dataset.meta,
+        native_metadata=dataset.meta,
     )
     if not isinstance(model, torch.nn.Module):
         raise TypeError("The model registry must return a torch.nn.Module.")
@@ -596,39 +526,25 @@ def main() -> None:
         f"Dataset: {metadata.dataset_id} @ {metadata.revision}; "
         f"{metadata.total_frames} frames, {metadata.total_episodes} episodes"
     )
-    print(f"Manifest: {manifest_directory} ({len(manifest)} examples)")
     _print_parameter_summary(model)
 
+    shuffle_seed = int((model_config.get("training", {}) or {}).get("seed") or 0)
+    batches = build_training_dataloader(dataset, data_config, seed=shuffle_seed)
     if args.vla_smoke_test:
-        from open_badger.training.training import build_training_dataloader
-
-        _run_vla_smoke_test(
-            model,
-            build_training_dataloader(reader, manifest, data_config),
-        )
+        _run_vla_smoke_test(model, batches)
         return
     if args.vla_inference_smoke_test:
-        from open_badger.training.training import build_training_dataloader
-
-        _run_vla_inference_smoke_test(
-            model,
-            build_training_dataloader(
-                reader,
-                manifest,
-                data_config,
-                include_action=False,
-            ),
-        )
+        _run_vla_inference_smoke_test(model, batches)
         return
 
     _run_training(
         args,
         model_config,
         data_config,
-        reader,
         metadata,
-        manifest,
+        batches,
         model,
+        shuffle_seed=shuffle_seed,
     )
 
 

@@ -2,23 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import Any
 
-import warnings
 import random
 import torch
 from torch import nn
 import yaml
 from torch.optim import Optimizer
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset, RandomSampler, SequentialSampler, Subset
 
-from open_badger.data.dataset import ManifestTrainingDataset
-from open_badger.data.readers.base import DatasetReader
-from open_badger.data.schema import DatasetMetadata, TrainingExampleRef
+from open_badger.data.schema import DatasetMetadata
 from open_badger.models.registry import Model, ModelRegistry
 from open_badger.logging import MetricLogger
 
@@ -153,62 +150,43 @@ def build_optimizer(model: nn.Module, model_config: Mapping[str, Any]) -> Optimi
 
 
 def build_training_dataloader(
-    reader: DatasetReader,
-    manifest: Iterable[TrainingExampleRef],
+    dataset: Dataset,
     data_config: Mapping[str, Any],
     *,
-    include_action: bool = True,
+    seed: int = 0,
 ) -> DataLoader:
-    """Compose manifest resolution and PyTorch batching from data config."""
-    sampling_config = data_config.get("sampling", {}) or {}
+    """Wrap a map-style dataset in a standard PyTorch DataLoader from data config.
+
+    Shuffling draws a global permutation of every sample from a dedicated,
+    seeded generator, so the order is reproducible and resumable.
+    """
     loader_config = data_config.get("loader", {}) or {}
-    num_workers = int(loader_config.get("num_workers", 0))
-    if num_workers < 0:
-        raise ValueError("loader.num_workers must be non-negative.")
-    try:
-        manifest_size = len(manifest)  # type: ignore[arg-type]
-    except TypeError as exc:
-        raise TypeError("Training manifests must provide a length for worker allocation.") from exc
-    if manifest_size < 1:
-        raise ValueError("Cannot build a training loader from an empty manifest.")
-    manifest_shards = getattr(manifest, "num_shards", None)
-    if manifest_shards is not None:
-        available_shards = int(manifest_shards)
-    elif hasattr(manifest, "examples") or isinstance(manifest, (list, tuple)):
-        available_shards = manifest_size
-    else:
-        available_shards = 1
-    if available_shards < 1:
-        raise ValueError("The training manifest has no readable Parquet row groups.")
-    worker_limit = min(manifest_size, available_shards)
-    if num_workers > worker_limit:
-        warnings.warn(
-            f"Reducing DataLoader workers from {num_workers} to {worker_limit}: "
-            "the manifest has fewer independent work shards.",
-            stacklevel=2,
-        )
-        num_workers = worker_limit
     batch_size = int(loader_config.get("batch_size", 1))
     if batch_size < 1:
         raise ValueError("loader.batch_size must be positive.")
+    num_workers = int(loader_config.get("num_workers", 0))
+    if num_workers < 0:
+        raise ValueError("loader.num_workers must be non-negative.")
     persistent_workers = bool(loader_config.get("persistent_workers", False))
     if persistent_workers and num_workers == 0:
         raise ValueError("persistent_workers requires loader.num_workers greater than zero.")
+    if len(dataset) < 1:  # type: ignore[arg-type]
+        raise ValueError("Cannot build a training loader from an empty dataset.")
 
-    dataset = ManifestTrainingDataset(
-        reader,
-        manifest,
-        shuffle=bool(sampling_config.get("shuffle", False)),
-        shuffle_buffer_size=int(loader_config.get("shuffle_buffer_size", 1024)),
-        seed=int(sampling_config.get("seed", 0)),
-        include_action=include_action,
-    )
+    if bool(loader_config.get("shuffle", True)):
+        generator = torch.Generator()
+        generator.manual_seed(seed)
+        sampler = RandomSampler(dataset, generator=generator)
+    else:
+        sampler = SequentialSampler(dataset)
     return DataLoader(
         dataset,
         batch_size=batch_size,
+        sampler=sampler,
         num_workers=num_workers,
-        pin_memory=bool(loader_config.get("pin_memory", False)),
+        pin_memory=bool(loader_config.get("pin_memory", False)) and torch.cuda.is_available(),
         persistent_workers=persistent_workers,
+        drop_last=bool(loader_config.get("drop_last", False)),
     )
 
 
@@ -226,8 +204,15 @@ def train(
     start_step: int = 0,
     checkpoint_every_steps: int | None = None,
     checkpoint_callback: Callable[[int], None] | None = None,
+    shuffle_seed: int = 0,
 ) -> TrainingResult:
-    """Run training updates over an iterable of already-collated raw batches."""
+    """Run training updates over an iterable of already-collated raw batches.
+
+    ``batches`` is cycled until ``max_steps`` updates complete. For a DataLoader
+    built by :func:`build_training_dataloader`, epoch ``e`` is shuffled with
+    ``shuffle_seed + e`` so resuming from ``start_step`` continues at exactly
+    the next unseen batch without loading the skipped samples.
+    """
     if max_steps < 1:
         raise ValueError("max_steps must be positive.")
     if gradient_accumulation_steps < 1:
@@ -247,36 +232,11 @@ def train(
         else getattr(model, "device", None)
     )
     model.train()
-    if start_step:
-        if (
-            int(getattr(batches, "num_workers", 0)) > 1
-            and int(getattr(batches, "batch_size", 1)) > 1
-        ):
-            raise ValueError(
-                "Exact resume-position restoration for iterable loaders requires "
-                "num_workers <= 1 or batch_size == 1."
-            )
-        try:
-            batches_per_epoch = len(batches)  # type: ignore[arg-type]
-        except TypeError as exc:
-            raise TypeError("Resuming training requires a sized batch iterable.") from exc
-        if batches_per_epoch < 1:
-            raise ValueError("Cannot resume from an empty batch iterable.")
-        completed_batches = start_step * gradient_accumulation_steps
-        completed_epochs, skipped_batches = divmod(completed_batches, batches_per_epoch)
-        dataset = getattr(batches, "dataset", None)
-        set_epoch = getattr(dataset, "set_epoch", None)
-        if callable(set_epoch):
-            set_epoch(completed_epochs)
-    batch_iterator = iter(batches)
-    if start_step:
-        for _ in range(skipped_batches):
-            try:
-                next(batch_iterator)
-            except StopIteration as exc:
-                raise RuntimeError(
-                    "Batch iterable ended before the resume position could be restored."
-                ) from exc
+    batch_iterator = _batch_stream(
+        batches,
+        skip_batches=start_step * gradient_accumulation_steps,
+        shuffle_seed=shuffle_seed,
+    )
     optimizer.zero_grad(set_to_none=True)
     last_loss = 0.0
     last_metrics: dict[str, float] = {}
@@ -286,15 +246,7 @@ def train(
         accumulated_loss = 0.0
         accumulated_metrics: dict[str, float] = {}
         for _ in range(gradient_accumulation_steps):
-            try:
-                batch = next(batch_iterator)
-            except StopIteration:
-                batch_iterator = iter(batches)
-                try:
-                    batch = next(batch_iterator)
-                except StopIteration as exc:
-                    raise ValueError("Cannot train from an empty batch iterable.") from exc
-
+            batch = next(batch_iterator)
             if target_device is not None and not getattr(
                 model, "preprocessor_handles_device", False
             ):
@@ -352,45 +304,67 @@ def train(
     return TrainingResult(steps=max_steps, loss=last_loss, metrics=last_metrics)
 
 
-def train_from_manifest(
-    model: nn.Module,
-    reader: DatasetReader,
-    manifest: Iterable[TrainingExampleRef],
-    optimizer: Optimizer,
+def _batch_stream(
+    batches: Iterable[Mapping[str, Any]],
     *,
-    data_config: Mapping[str, Any],
-    max_steps: int,
-    gradient_accumulation_steps: int = 1,
-    max_grad_norm: float | None = None,
-    device: str | torch.device | None = None,
-    log_every_steps: int = 10,
-    metric_logger: MetricLogger | None = None,
-    start_step: int = 0,
-    checkpoint_every_steps: int | None = None,
-    checkpoint_callback: Callable[[int], None] | None = None,
-) -> TrainingResult:
-    """Resolve manifest examples into batches and train on them."""
-    if isinstance(model, Model):
-        reader_dataset = getattr(reader, "dataset", None)
-        model.configure_dataset(
-            reader.metadata(),
-            native_metadata=getattr(reader_dataset, "meta", None),
+    skip_batches: int,
+    shuffle_seed: int,
+) -> Iterator[Mapping[str, Any]]:
+    """Cycle ``batches`` indefinitely, starting after ``skip_batches`` batches."""
+    if isinstance(batches, DataLoader):
+        yield from _dataloader_stream(batches, skip_batches=skip_batches, seed=shuffle_seed)
+        return
+    while True:
+        produced = False
+        for batch in batches:
+            produced = True
+            if skip_batches:
+                skip_batches -= 1
+                continue
+            yield batch
+        if not produced:
+            raise ValueError("Cannot train from an empty batch iterable.")
+
+
+def _dataloader_stream(
+    loader: DataLoader,
+    *,
+    skip_batches: int,
+    seed: int,
+) -> Iterator[Mapping[str, Any]]:
+    batches_per_epoch = len(loader)
+    if batches_per_epoch < 1:
+        raise ValueError("Cannot train from an empty batch iterable.")
+    epoch, offset = divmod(skip_batches, batches_per_epoch)
+    generator = getattr(loader.sampler, "generator", None)
+    if offset and (
+        loader.batch_size is None
+        or not isinstance(loader.sampler, (RandomSampler, SequentialSampler))
+        or (isinstance(loader.sampler, RandomSampler) and generator is None)
+    ):
+        raise ValueError(
+            "Exact mid-epoch resume requires a DataLoader from build_training_dataloader() "
+            "(a sequential sampler or a random sampler with a dedicated generator)."
         )
-    batches = build_training_dataloader(reader, manifest, data_config)
-    return train(
-        model,
-        batches,
-        optimizer,
-        max_steps=max_steps,
-        gradient_accumulation_steps=gradient_accumulation_steps,
-        max_grad_norm=max_grad_norm,
-        device=device,
-        log_every_steps=log_every_steps,
-        metric_logger=metric_logger,
-        start_step=start_step,
-        checkpoint_every_steps=checkpoint_every_steps,
-        checkpoint_callback=checkpoint_callback,
-    )
+    while True:
+        if generator is not None:
+            generator.manual_seed(seed + epoch)
+        if offset:
+            # Rebuild this epoch's sample order from indices alone and load only
+            # the samples that remain, so skipped batches are never decoded.
+            remaining = list(loader.sampler)[offset * loader.batch_size :]
+            yield from DataLoader(
+                Subset(loader.dataset, remaining),
+                batch_size=loader.batch_size,
+                num_workers=loader.num_workers,
+                collate_fn=loader.collate_fn,
+                pin_memory=loader.pin_memory,
+                drop_last=loader.drop_last,
+            )
+            offset = 0
+        else:
+            yield from loader
+        epoch += 1
 
 
 """Move batch tensors from system memory to GPU memory"""

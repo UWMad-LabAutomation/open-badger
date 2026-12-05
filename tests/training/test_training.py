@@ -3,20 +3,15 @@ from pathlib import Path
 
 import pytest
 import torch
+from torch.utils.data import DataLoader, Dataset
 
-from open_badger.data.schema import (
-    DatasetMetadata,
-    FeatureMetadata,
-    SamplePointer,
-    TrainingExampleRef,
-)
+from open_badger.data import open_lerobot_dataset
 from open_badger.training.training import (
     build_optimizer,
     build_training_dataloader,
     load_training_config,
     seed_training,
     train,
-    train_from_manifest,
 )
 from open_badger.training.checkpointing import TrainingCheckpointManager
 from scripts.train import _apply_gradient_checkpointing_override, _build_parser
@@ -33,32 +28,29 @@ class ToyModel(torch.nn.Module):
         return {"loss": loss, "metrics": {"train_loss": loss.detach()}}
 
 
-class FakeReader:
+class IndexDataset(Dataset):
+    def __init__(self, size):
+        self.size = size
+
+    def __len__(self):
+        return self.size
+
+    def __getitem__(self, index):
+        return {
+            "index": torch.tensor(index),
+            "input": torch.tensor(1.0),
+            "target": torch.tensor(float(index)),
+        }
+
+
+class RecordingIndexModel(ToyModel):
     def __init__(self):
-        self.dataset_metadata = DatasetMetadata(
-            dataset_id="demo/dataset",
-            revision="rev-1",
-            format_version="v3",
-            fps=10.0,
-            total_frames=2,
-            total_episodes=1,
-            features={
-                "observation.state": FeatureMetadata(
-                    "observation.state", "state", (2,), "float32"
-                ),
-                "action": FeatureMetadata("action", "action", (2,), "float32"),
-            },
-            episode_lengths={0: 2},
-        )
+        super().__init__()
+        self.seen_indices = []
 
-    def metadata(self):
-        return self.dataset_metadata
-
-    def get_frame(self, pointer):
-        return {"observation.state": [0.0, 1.0]}
-
-    def get_feature(self, pointer, feature_name, *, frame_offset=0):
-        return [float(frame_offset), 2.0]
+    def training_step(self, batch):
+        self.seen_indices.extend(batch["index"].tolist())
+        return super().training_step(batch)
 
 
 def test_train_runs_optimizer_steps_with_gradient_accumulation():
@@ -216,147 +208,110 @@ def test_train_rejects_empty_batches():
         raise AssertionError("Expected an empty iterable to be rejected.")
 
 
-def test_build_training_dataloader_resolves_manifest_and_batches():
-    reader = FakeReader()
-    pointer = SamplePointer(
-        "demo/dataset",
-        "rev-1",
-        0,
-        0,
-        0,
-        0.0,
-        10.0,
-        dataset_index=0,
-    )
-    example = TrainingExampleRef(
-        sample=pointer,
-        action_horizon=2,
-        action_frame_offsets=(0, 1),
-        task="pick",
-        action_dim=2,
-        state_dim=2,
-    )
+def loader_config(**loader):
+    return {"loader": {"batch_size": 3, "num_workers": 0, **loader}}
+
+
+def test_build_training_dataloader_uses_standard_loader_settings():
     loader = build_training_dataloader(
-        reader,
-        [example],
-        {
-            "sampling": {"shuffle": False},
-            "loader": {
-                "batch_size": 1,
-                "num_workers": 0,
-                "persistent_workers": False,
-            },
-        },
+        IndexDataset(10),
+        loader_config(batch_size=4, num_workers=2, persistent_workers=True, drop_last=True),
+        seed=1,
     )
 
-    batch = next(iter(loader))
+    assert isinstance(loader, DataLoader)
+    assert isinstance(loader.sampler, torch.utils.data.RandomSampler)
+    assert loader.sampler.generator.initial_seed() == 1
+    assert loader.batch_size == 4
+    assert loader.num_workers == 2
+    assert loader.persistent_workers is True
+    assert len(loader) == 2
 
-    assert batch["observation.state"].shape == (1, 2)
-    assert batch["action"].shape == (1, 2, 2)
+
+def test_build_training_dataloader_rejects_invalid_settings():
+    with pytest.raises(ValueError, match="persistent_workers"):
+        build_training_dataloader(IndexDataset(2), loader_config(persistent_workers=True))
+    with pytest.raises(ValueError, match="batch_size"):
+        build_training_dataloader(IndexDataset(2), loader_config(batch_size=0))
+    with pytest.raises(ValueError, match="empty dataset"):
+        build_training_dataloader(IndexDataset(0), loader_config())
 
 
-def test_build_training_dataloader_caps_workers_to_available_examples():
-    reader = FakeReader()
-    example = TrainingExampleRef(
-        sample=SamplePointer(
-            "demo/dataset", "rev-1", 0, 0, 0, 0.0, 10.0, dataset_index=0
-        ),
-        action_horizon=1,
-        action_frame_offsets=(0,),
-        action_dim=2,
-        state_dim=2,
+@pytest.mark.parametrize("shuffle", [True, False])
+@pytest.mark.parametrize("start_step", [1, 3, 4, 6])
+def test_resume_continues_exact_sample_order_across_epochs(shuffle, start_step):
+    # 10 samples, batch size 3 -> 4 batches per epoch; 2 accumulation steps per update.
+    config = loader_config(shuffle=shuffle)
+    full = RecordingIndexModel()
+    train(
+        full,
+        build_training_dataloader(IndexDataset(10), config, seed=7),
+        torch.optim.SGD(full.parameters(), lr=0.0),
+        max_steps=8,
+        gradient_accumulation_steps=2,
+        shuffle_seed=7,
     )
 
-    with pytest.warns(UserWarning, match="fewer independent work shards"):
-        loader = build_training_dataloader(
-            reader,
-            [example],
-            {
-                "sampling": {"shuffle": False},
-                "loader": {
-                    "batch_size": 1,
-                    "num_workers": 4,
-                    "persistent_workers": False,
-                },
-            },
+    resumed = RecordingIndexModel()
+    train(
+        resumed,
+        build_training_dataloader(IndexDataset(10), config, seed=7),
+        torch.optim.SGD(resumed.parameters(), lr=0.0),
+        max_steps=8,
+        gradient_accumulation_steps=2,
+        start_step=start_step,
+        shuffle_seed=7,
+    )
+
+    first_epoch = full.seen_indices[:10]
+    assert sorted(first_epoch) == list(range(10))
+    assert (first_epoch != list(range(10))) is shuffle
+    assert full.seen_indices[10:20] != first_epoch or not shuffle
+    skipped_samples = sum(
+        len(batch) for batch in _batches_of(full.seen_indices, 10, 3)[: start_step * 2]
+    )
+    assert resumed.seen_indices == full.seen_indices[skipped_samples:]
+
+
+def _batches_of(indices, epoch_size, batch_size):
+    batches = []
+    for start in range(0, len(indices), epoch_size):
+        epoch = indices[start : start + epoch_size]
+        batches.extend(epoch[i : i + batch_size] for i in range(0, len(epoch), batch_size))
+    return batches
+
+
+def test_resume_rejects_unseeded_shuffled_loaders():
+    loader = DataLoader(IndexDataset(4), batch_size=1, shuffle=True)
+    model = ToyModel()
+
+    with pytest.raises(ValueError, match="Exact mid-epoch resume"):
+        train(
+            model,
+            loader,
+            torch.optim.SGD(model.parameters(), lr=0.1),
+            max_steps=3,
+            start_step=1,
         )
 
-    assert loader.num_workers == 1
 
-
-def test_build_training_dataloader_serializes_unsplittable_iterables():
-    class SizedIterable:
-        def __init__(self, examples):
-            self.examples = examples
-
-        def __len__(self):
-            return len(self.examples)
-
-        def __iter__(self):
-            return iter(self.examples)
-
-    reader = FakeReader()
-    example = TrainingExampleRef(
-        sample=SamplePointer(
-            "demo/dataset", "rev-1", 0, 0, 0, 0.0, 10.0, dataset_index=0
-        ),
-        action_horizon=1,
-        action_frame_offsets=(0,),
-        action_dim=2,
-        state_dim=2,
-    )
-    with pytest.warns(UserWarning, match="fewer independent work shards"):
-        loader = build_training_dataloader(
-            reader,
-            SizedIterable([example]),
-            {
-                "sampling": {"shuffle": False},
-                "loader": {
-                    "batch_size": 1,
-                    "num_workers": 4,
-                    "persistent_workers": False,
-                },
-            },
-        )
-
-    assert loader.num_workers == 1
-
-
-def test_train_from_manifest_passes_resolved_action_chunk_to_model():
+def test_train_passes_native_action_chunks_and_masks_to_model(synthetic_data_config):
     class ChunkModel(torch.nn.Module):
         def __init__(self):
             super().__init__()
             self.scale = torch.nn.Parameter(torch.tensor(1.0))
             self.device = torch.device("cpu")
-            self.action_shape = None
+            self.batches = []
 
         def training_step(self, batch):
-            self.action_shape = batch["action"].shape
-            loss = (batch["action"] * self.scale).square().mean()
+            self.batches.append(batch)
+            valid = (~batch["action_is_pad"]).unsqueeze(-1)
+            loss = ((batch["action"] * self.scale).square() * valid).mean()
             return {"loss": loss}
 
-    reader = FakeReader()
-    example = TrainingExampleRef(
-        sample=SamplePointer(
-            "demo/dataset",
-            "rev-1",
-            0,
-            0,
-            0,
-            0.0,
-            10.0,
-            dataset_index=0,
-        ),
-        action_horizon=2,
-        action_frame_offsets=(0, 1),
-        action_dim=2,
-        state_dim=2,
-    )
-    model = ChunkModel()
-    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
-
     class RecordingLogger:
-        events = []
+        def __init__(self):
+            self.events = []
 
         def log_metrics(self, metrics, *, step):
             self.events.append((step, dict(metrics)))
@@ -364,27 +319,22 @@ def test_train_from_manifest_passes_resolved_action_chunk_to_model():
         def close(self):
             pass
 
+    dataset = open_lerobot_dataset(synthetic_data_config(action_horizon=4))
+    model = ChunkModel()
     logger = RecordingLogger()
-    result = train_from_manifest(
+    result = train(
         model,
-        reader,
-        [example],
-        optimizer,
-        data_config={
-            "sampling": {"shuffle": False},
-            "loader": {
-                "batch_size": 1,
-                "num_workers": 0,
-                "persistent_workers": False,
-            },
-        },
-        max_steps=1,
+        build_training_dataloader(dataset, loader_config(batch_size=2), seed=0),
+        torch.optim.SGD(model.parameters(), lr=1.0e-7),
+        max_steps=len(dataset),
         log_every_steps=1,
         metric_logger=logger,
     )
 
-    assert result.steps == 1
-    assert model.action_shape == (1, 2, 2)
+    assert result.steps == len(dataset)
+    assert model.batches[0]["action"].shape == (2, 4, 2)
+    assert model.batches[0]["action_is_pad"].shape == (2, 4)
+    assert any(batch["action_is_pad"].any() for batch in model.batches)
     assert logger.events[0][0] == 1
     assert "train/loss" in logger.events[0][1]
 
@@ -401,7 +351,8 @@ def test_load_training_config_composes_referenced_model_and_data_configs():
     assert model_config["data"]["sampling"]["action_horizon"] == 10
     assert model_config["training"]["logging"]["every_steps"] == 10
     assert model_config["training"]["logging"]["tensorboard"]["enabled"] is False
-    assert data_config["manifest"]["rebuild"] is False
+    assert data_config["loader"]["shuffle"] is True
+    assert "manifest" not in data_config
 
 
 def test_load_training_config_supports_strategy_override():

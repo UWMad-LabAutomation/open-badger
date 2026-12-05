@@ -1,19 +1,18 @@
-# Dataset reader, manifest, sampling, and PyTorch loader settings.
+# Native LeRobotDataset source, temporal sampling, and PyTorch DataLoader settings.
 # Dataset-dependent dimensions and timing belong here, not in model configs.
 
 source:
-  backend: huggingface  # huggingface, s3, or local
+  backend: huggingface  # huggingface or local (local requires root)
   dataset_id: null
   revision: null
   root: null
+  # Optional list of episode indices to train on; null selects every episode.
   episodes: null
   video_backend: null
   download_videos: true
-  format: auto  # auto, v1, v2, or v3
 
 features:
-  # Ordered universal observation image keys. The reader may populate these
-  # from dataset metadata when left empty.
+  # Ordered camera keys passed to the model. Empty uses every dataset camera.
   image_keys: []
   # Optional overrides used only when source metadata is incomplete.
   action_dim: null
@@ -32,32 +31,26 @@ normalization:
   state: quantiles
   action: quantiles
 
+# Converted to LeRobot `delta_timestamps`. Windows never cross episode
+# boundaries: out-of-episode steps are clamped and flagged in `<key>_is_pad`.
 sampling:
-  # Number of future control timesteps in each action chunk.
+  # Number of future control steps in each action chunk.
   action_horizon: 10
-  observation_history_steps: 1
-  # Null means one dataset frame per control step (1 / dataset FPS).
+  # Time between action steps; null means one dataset frame (1 / FPS). Must be
+  # a multiple of the frame period.
   action_spacing_seconds: null
-  observation_history_seconds: 0.0
-  drop_incomplete_horizons: true
-  shuffle: true
-  seed: 42
-
-manifest:
-  directory: null
-  rebuild: false
-  # Number of reference rows buffered per Parquet write.
-  write_batch_size: 4096
-
-cache:
-  directory: null
-  mode: manifest  # manifest or materialized
-  read_only: false
+  # Number of observation frames ending at the current frame (1 = current only).
+  observation_history_steps: 1
+  # Time between history frames; null means one dataset frame (1 / FPS).
+  observation_history_spacing_seconds: null
+  # LeRobot timestamp synchronization tolerance.
+  tolerance_s: 1.0e-4
 
 loader:
   batch_size: 32
   num_workers: 4
+  # Global per-epoch permutation of all frames, seeded from training.seed.
+  shuffle: true
   pin_memory: true
   persistent_workers: true
-  # Bounded number of manifest references buffered for per-epoch shuffling.
-  shuffle_buffer_size: 1024
+  drop_last: false

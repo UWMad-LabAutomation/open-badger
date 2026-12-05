@@ -1,13 +1,9 @@
-from .manifest import ParquetManifest, SampleManifest
-from .readers import LeRobotReader
-from .schema import DatasetMetadata, FeatureMetadata, SamplePointer, TrainingExampleRef
+from .lerobot import build_delta_timestamps, open_lerobot_dataset
+from .schema import DatasetMetadata, FeatureMetadata
 
 __all__ = [
     "DatasetMetadata",
     "FeatureMetadata",
-    "LeRobotReader",
-    "ParquetManifest",
-    "SampleManifest",
-    "SamplePointer",
-    "TrainingExampleRef",
+    "build_delta_timestamps",
+    "open_lerobot_dataset",
 ]

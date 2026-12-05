@@ -45,6 +45,10 @@ finetuning:
   flow_matching_beta_alpha: 1.0
   flow_matching_beta_beta: 1.5
   mask_action_dim_padding: true
+  # Exclude action steps past the episode end (LeRobot's `action_is_pad`) from
+  # the loss. False reproduces the pinned upstream processor, which supervises
+  # the clamped final action at those steps.
+  mask_action_horizon_padding: true
   enable_knowledge_insulation: false
   freeze_embedding: true
   llm_residual_dropout: 0.1
