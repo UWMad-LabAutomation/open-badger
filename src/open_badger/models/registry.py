@@ -7,6 +7,7 @@ remain responsible for backend-specific orchestration.
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -135,12 +136,43 @@ class Model(nn.Module, ABC):
         """Compute the training objective for the given outputs."""
         raise NotImplementedError(f"{self.__class__.__name__} must implement compute_loss().")
 
+    def compute_metrics(self, batch: Any, outputs: Any) -> Mapping[str, Any]:
+        """Return scalar diagnostics (for example accuracy) logged as ``train/<name>``.
+
+        Runs without gradients on the same batch and outputs as the loss. Override in
+        models that report more than the loss; values must be numbers or one-element
+        tensors.
+        """
+        return {}
+
     def training_step(self, batch: Any) -> dict[str, Any]:
-        """Apply the default training-step workflow for a model-specific policy."""
+        """Apply the default training-step workflow for a model-specific policy.
+
+        Returns ``{"loss": scalar tensor, "outputs": ..., "metrics": {name: float}}``,
+        the contract the training loop and smoke tests consume.
+        """
         inputs = self.preprocess_batch(batch)
         outputs = self(inputs)
         loss = self.compute_loss(batch, outputs)
-        return {"loss": loss, "outputs": outputs}
+        with torch.no_grad():
+            metrics = self._normalize_metrics(self.compute_metrics(batch, outputs))
+        return {"loss": loss, "outputs": outputs, "metrics": metrics}
+
+    @staticmethod
+    def _normalize_metrics(metrics: Mapping[str, Any]) -> dict[str, float]:
+        """Coerce metric values to Python floats, rejecting anything non-scalar."""
+        if not isinstance(metrics, Mapping):
+            raise TypeError("compute_metrics() must return a mapping of metric names to scalars.")
+        normalized: dict[str, float] = {}
+        for name, value in metrics.items():
+            if torch.is_tensor(value):
+                if value.numel() != 1:
+                    raise TypeError(f"Metric {name!r} must be a scalar, got shape {tuple(value.shape)}.")
+                value = value.detach().float().item()
+            if not isinstance(value, (int, float)):
+                raise TypeError(f"Metric {name!r} must be a number or scalar tensor.")
+            normalized[str(name)] = float(value)
+        return normalized
 
     def eval_step(self, batch: Any) -> dict[str, Any]:
         """Evaluation step. Defaults to the same workflow as training."""
@@ -711,49 +743,105 @@ class MolmoAct2(Model):
 
 
 class RECAPValueCritic(Model):
-    """Distributional time-to-completion critic used by RECAP-style training.
+    """Distributional RECAP value critic on a Qwen3.5 vision-language backbone.
 
-    The 201 output classes represent 0 through 199 steps remaining and a
-    saturated final class for 200 or more steps.
+    The head predicts a categorical distribution over ``value.num_bins`` return
+    classes (class 0 is the best return, see ``open_badger.data.returns``) and is
+    trained with cross-entropy against the labels in ``return_class``.
     """
 
     model_name = "recap_value_critic"
     hidden_size = 2048
-    num_value_bins = 201
-    max_value_class = num_value_bins - 1
+    target_key = "return_class"
+    # Language-model linear layers adapted by the ``lora`` strategy (the vision tower and
+    # projector are never adapted). The tiny in_proj_a/in_proj_b gates are left alone.
+    default_lora_targets = (
+        "q_proj", "k_proj", "v_proj", "o_proj",
+        "in_proj_qkv", "in_proj_z", "out_proj",
+        "gate_proj", "up_proj", "down_proj",
+    )
+    default_prompt = (
+        "Task: {task}\n{state}\n{actions}\nEstimate how well the task is progressing."
+    )
+    state_key = "observation.state"
+    action_key = "action"
 
     def build_network(self) -> None:
         try:
-            from transformers import AutoModelForVision2Seq
+            from transformers import AutoModelForImageTextToText, AutoProcessor
         except ImportError as exc:
             raise ImportError(
-                "RECAPValueCritic requires transformers; install the project's model dependencies."
+                "RECAPValueCritic requires transformers>=5 with AutoModelForImageTextToText; "
+                "install the project's model dependencies."
             ) from exc
 
         model_config = self.config.get("model", self.config) or {}
-        checkpoint_config = model_config.get("checkpoint", {}) or {}
-        if isinstance(checkpoint_config, Mapping):
-            checkpoint = (
-                checkpoint_config.get("repo_id")
-                or checkpoint_config.get("path")
-                or model_config.get("pretrained_model_name_or_path")
-            )
-            revision = checkpoint_config.get("revision")
-        else:
-            checkpoint = checkpoint_config
-            revision = None
-        if checkpoint is None:
+        data_config = self.config.get("data", {}) or {}
+        value_config = self.config.get("value", {}) or {}
+        input_config = self.config.get("input", {}) or {}
+        finetuning = self.config.get("finetuning", {}) or {}
+        strategy_name = str(finetuning.get("selected_strategy", "full_finetune"))
+        strategy_config = (finetuning.get("strategies", {}) or {}).get(strategy_name)
+        if not isinstance(strategy_config, Mapping):
+            raise KeyError(f"Unknown critic fine-tuning strategy {strategy_name!r}.")
+        self.strategy = strategy_name
+        # full: every backbone weight trains; lora: LoRA adapters on the language model with
+        # the vision tower and projector frozen; head: only the value head trains.
+        self.train_mode = str(strategy_config.get("train_mode", "full"))
+        if self.train_mode not in {"full", "lora", "head"}:
             raise ValueError(
-                "RECAPValueCritic requires `model.checkpoint.repo_id` (or "
-                "`model.checkpoint.path`) for a compatible 2048-wide vision-language model."
+                f"Critic strategy train_mode must be full, lora or head, got {self.train_mode!r}."
             )
 
-        load_kwargs: dict[str, Any] = {"torch_dtype": self.dtype}
-        if revision is not None:
-            load_kwargs["revision"] = revision
-        pretrained_model = AutoModelForVision2Seq.from_pretrained(
-            str(checkpoint),
-            **load_kwargs,
+        checkpoint_config = model_config.get("checkpoint", {}) or {}
+        if isinstance(checkpoint_config, Mapping):
+            checkpoint = checkpoint_config.get("repo_id") or checkpoint_config.get("path")
+            revision = checkpoint_config.get("revision")
+        else:
+            checkpoint, revision = checkpoint_config, None
+        if checkpoint is None:
+            raise ValueError(
+                "RECAPValueCritic requires `model.checkpoint.repo_id` (or `model.checkpoint.path`)."
+            )
+
+        self.image_keys = list(
+            (data_config.get("features", {}) or {}).get("image_keys") or []
+        )
+        if not self.image_keys:
+            raise ValueError("RECAPValueCritic requires data.features.image_keys.")
+        self.num_value_bins = int(value_config.get("num_bins", 201))
+        image_size = input_config.get("image_size")
+        self.image_size = None if image_size is None else (int(image_size[0]), int(image_size[1]))
+        self.prompt = str(input_config.get("prompt", self.default_prompt))
+        # Robot state and the executed action chunk are written into the prompt as text
+        # (quantized integers), so the backbone attends over them jointly with the images.
+        # With actions the critic estimates Q(o, a); without, the state-only value V(o).
+        self.use_state = bool(input_config.get("use_state", True))
+        self.use_actions = bool(input_config.get("use_actions", True))
+        self.num_levels = int(input_config.get("num_levels", 256))
+        if self.num_levels < 2:
+            raise ValueError("input.num_levels must be at least two.")
+        self.action_horizon = int(
+            (data_config.get("sampling", {}) or {}).get("action_horizon", 0)
+        )
+        if self.use_actions and self.action_horizon < 1:
+            raise ValueError(
+                "input.use_actions requires data.sampling.action_horizon >= 1 so batches "
+                "carry the action chunk being scored."
+            )
+        for enabled, placeholder, option in (
+            (self.use_state, "{state}", "use_state"),
+            (self.use_actions, "{actions}", "use_actions"),
+        ):
+            if enabled and placeholder not in self.prompt:
+                raise ValueError(
+                    f"input.{option} is enabled but input.prompt has no {placeholder} placeholder."
+                )
+        self._quantile_ranges: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+
+        self.processor = AutoProcessor.from_pretrained(str(checkpoint), revision=revision)
+        pretrained_model = AutoModelForImageTextToText.from_pretrained(
+            str(checkpoint), revision=revision, dtype=self.dtype
         )
         backbone = getattr(pretrained_model, "model", None)
         if not isinstance(backbone, nn.Module):
@@ -761,7 +849,6 @@ class RECAPValueCritic(Model):
                 "RECAPValueCritic requires a conditional vision-language model exposing "
                 "its backbone as `.model`."
             )
-
         text_config = getattr(pretrained_model.config, "text_config", pretrained_model.config)
         configured_hidden_size = getattr(text_config, "hidden_size", None)
         if configured_hidden_size is not None and configured_hidden_size != self.hidden_size:
@@ -769,43 +856,204 @@ class RECAPValueCritic(Model):
                 f"RECAPValueCritic requires a {self.hidden_size}-wide backbone, got "
                 f"{configured_hidden_size}."
             )
+        if bool(strategy_config.get("gradient_checkpointing", False)) and self.train_mode != "head":
+            pretrained_model.gradient_checkpointing_enable(
+                gradient_checkpointing_kwargs={"use_reentrant": False}
+            )
         if hasattr(pretrained_model, "lm_head"):
             del pretrained_model.lm_head
 
         self.backbone = backbone
         self.value_head = nn.Linear(self.hidden_size, self.num_value_bins)
         self.value_softmax = nn.Softmax(dim=-1)
-        self.return_key = str(model_config.get("return_key", "return"))
         self.to(device=self.device, dtype=self.dtype)
+        # The head is tiny and freshly initialized: keep it (and its updates) in fp32.
+        self.value_head.float()
+        self.backbone.requires_grad_(self.train_mode == "full")
+        if self.train_mode == "lora":
+            self._apply_lora(finetuning.get("lora", {}) or {})
 
-    @staticmethod
-    def returns_to_classes(returns: Any, *, device: torch.device | None = None) -> torch.Tensor:
-        """Map observed steps-to-completion to zero-based RECAP target classes."""
-        values = torch.as_tensor(returns, dtype=torch.float32, device=device)
-        if values.ndim > 2 or (values.ndim == 2 and values.shape[-1] != 1):
-            raise ValueError(
-                "RECAP return targets must contain one scalar per example, "
-                f"got shape {tuple(values.shape)}."
-            )
-        if not bool(torch.isfinite(values).all()):
-            raise ValueError("RECAP return targets must be finite.")
-        return torch.floor(values.reshape(-1)).to(dtype=torch.long).clamp(
-            min=0,
-            max=RECAPValueCritic.max_value_class,
+    def _apply_lora(self, lora_config: Mapping[str, Any]) -> None:
+        """Freeze the backbone and add LoRA adapters to the language model's linear layers."""
+        try:
+            from peft import LoraConfig, get_peft_model
+        except ImportError as exc:
+            raise ImportError("The lora strategy requires peft (the `lora` extra).") from exc
+
+        names = [str(n) for n in lora_config.get("target_modules") or self.default_lora_targets]
+        self.backbone.requires_grad_(False)
+        peft_config = LoraConfig(
+            r=int(lora_config.get("rank", 64)),
+            lora_alpha=int(lora_config.get("alpha", 16)),
+            lora_dropout=float(lora_config.get("dropout", 0.05)),
+            bias="none",
+            # Full-match regex: only modules under the language model, never the vision tower.
+            target_modules=rf".*language_model\..*\.({'|'.join(map(re.escape, names))})",
         )
+        # peft keeps the adapters in fp32 while the frozen base stays in the model dtype.
+        self.backbone = get_peft_model(self.backbone, peft_config)
+
+    @property
+    def preprocessor_handles_device(self) -> bool:
+        return True
+
+    def configure_dataset(
+        self,
+        metadata: DatasetMetadata,
+        *,
+        native_metadata: Any | None = None,
+    ) -> None:
+        """Read q01/q99 ranges used to quantize state and actions into prompt text."""
+        needed = []
+        if self.use_state:
+            needed.append(self.state_key)
+        if self.use_actions:
+            needed.append(self.action_key)
+        stats = metadata.stats or {}
+        self._quantile_ranges = {}
+        for key in needed:
+            feature_stats = stats.get(key)
+            if not isinstance(feature_stats, Mapping) or any(
+                feature_stats.get(name) is None for name in ("q01", "q99")
+            ):
+                raise ValueError(
+                    f"The critic needs q01/q99 statistics for {key!r}; run "
+                    "scripts/prepare_dataset.py to compute them."
+                )
+            low = torch.as_tensor(feature_stats["q01"], dtype=torch.float32).reshape(-1)
+            high = torch.as_tensor(feature_stats["q99"], dtype=torch.float32).reshape(-1)
+            self._quantile_ranges[key] = (low, high)
+
+    def _quantize(self, key: str, values: torch.Tensor) -> torch.Tensor:
+        """Map values to integer levels in ``[0, num_levels - 1]`` over the key's q01..q99."""
+        if key not in self._quantile_ranges:
+            raise RuntimeError(
+                "The critic's state/action ranges are not configured; call configure_dataset()."
+            )
+        low, high = self._quantile_ranges[key]
+        if values.shape[-1] != low.shape[0]:
+            raise ValueError(
+                f"{key!r} has {values.shape[-1]} dimensions, expected {low.shape[0]}."
+            )
+        span = (high - low).clamp_min(1.0e-8)
+        unit = ((values.to(torch.float32) - low) / span).clamp(0.0, 1.0)
+        return torch.round(unit * (self.num_levels - 1)).to(torch.long)
+
+    def _state_texts(self, batch: Mapping[str, Any], batch_size: int) -> list[str]:
+        if not self.use_state:
+            return [""] * batch_size
+        state = batch.get(self.state_key)
+        if not torch.is_tensor(state) or state.ndim != 2 or state.shape[0] != batch_size:
+            raise ValueError(f"Critic batches require {self.state_key!r} with shape [batch, dim].")
+        return [
+            "State: " + " ".join(map(str, row))
+            for row in self._quantize(self.state_key, state).tolist()
+        ]
+
+    def _action_texts(self, batch: Mapping[str, Any], batch_size: int) -> list[str]:
+        if not self.use_actions:
+            return [""] * batch_size
+        actions = batch.get(self.action_key)
+        if (
+            not torch.is_tensor(actions)
+            or actions.ndim != 3
+            or actions.shape[0] != batch_size
+            or actions.shape[1] != self.action_horizon
+        ):
+            raise ValueError(
+                f"Critic batches require {self.action_key!r} with shape "
+                f"[batch, {self.action_horizon}, dim]."
+            )
+        is_pad = batch.get(f"{self.action_key}_is_pad")
+        if is_pad is None:
+            is_pad = torch.zeros(actions.shape[:2], dtype=torch.bool)
+        is_pad = torch.as_tensor(is_pad, dtype=torch.bool)
+        if is_pad.shape != actions.shape[:2]:
+            raise ValueError(f"{self.action_key}_is_pad must have shape [batch, horizon].")
+        levels = self._quantize(self.action_key, actions).tolist()
+        pads = is_pad.tolist()
+        return [
+            "Actions:\n"
+            + "\n".join(
+                f"{step}: " + ("pad" if pads[i][step] else " ".join(map(str, row)))
+                for step, row in enumerate(levels[i])
+            )
+            for i in range(batch_size)
+        ]
+
+    def _camera_images(self, batch: Mapping[str, Any]) -> list[list[Any]]:
+        """Per-example lists of HWC uint8 arrays, one per configured camera."""
+        per_camera = []
+        for key in self.image_keys:
+            frames = batch.get(key)
+            if not torch.is_tensor(frames) or frames.ndim != 4:
+                raise TypeError(f"Camera input {key!r} must be a [batch, 3, H, W] tensor.")
+            if frames.dtype != torch.uint8:
+                frames = frames.to(torch.float32)
+                if self.image_size is not None:
+                    frames = nn.functional.interpolate(
+                        frames,
+                        size=self.image_size,
+                        mode="bilinear",
+                        antialias=True,
+                        align_corners=False,
+                    )
+                frames = (frames.clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
+            elif self.image_size is not None:
+                frames = nn.functional.interpolate(
+                    frames.to(torch.float32),
+                    size=self.image_size,
+                    mode="bilinear",
+                    antialias=True,
+                    align_corners=False,
+                ).round().to(torch.uint8)
+            per_camera.append(frames.permute(0, 2, 3, 1).cpu().numpy())
+        batch_size = per_camera[0].shape[0]
+        return [[camera[i] for camera in per_camera] for i in range(batch_size)]
 
     def preprocess_batch(self, batch: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Remove the return target and pass model-ready VLM inputs to the backbone."""
+        """Format cameras and task text with Qwen3.5's chat template and processor."""
         if not isinstance(batch, Mapping):
             raise TypeError("RECAPValueCritic expects a mapping batch.")
-        return {key: value for key, value in batch.items() if key != self.return_key}
+        images_by_example = self._camera_images(batch)
+        tasks = batch.get("task")
+        if isinstance(tasks, str):
+            tasks = [tasks] * len(images_by_example)
+        if tasks is None or len(tasks) != len(images_by_example):
+            raise ValueError("RECAPValueCritic batches require one 'task' string per example.")
+
+        batch_size = len(images_by_example)
+        states = self._state_texts(batch, batch_size)
+        actions = self._action_texts(batch, batch_size)
+        texts = []
+        for task, state, action in zip(tasks, states, actions, strict=True):
+            prompt = self.prompt.format(task=task, state=state, actions=action)
+            prompt = re.sub(r"\n{2,}", "\n", prompt).strip()
+            content = [{"type": "image"} for _ in self.image_keys]
+            content.append({"type": "text", "text": prompt})
+            texts.append(
+                self.processor.apply_chat_template(
+                    [{"role": "user", "content": content}],
+                    tokenize=False,
+                    add_generation_prompt=False,
+                )
+            )
+        flat_images = [image for images in images_by_example for image in images]
+        inputs = self.processor(
+            text=texts, images=flat_images, return_tensors="pt", padding=True
+        )
+        prepared = {}
+        for key, value in inputs.items():
+            value = value.to(self.device)
+            prepared[key] = value.to(self.dtype) if key == "pixel_values" else value
+        return prepared
 
     def forward(
         self,
         inputs: Mapping[str, Any],
         **kwargs: Any,
     ) -> dict[str, torch.Tensor]:
-        """Return value logits and their normalized distribution over completion bins."""
+        """Return value logits and their normalized distribution over return classes."""
         if not isinstance(inputs, Mapping):
             raise TypeError("RECAPValueCritic.forward() expects a VLM input mapping.")
         model_inputs = dict(inputs)
@@ -843,16 +1091,16 @@ class RECAPValueCritic(Model):
                 last_valid_positions.to(device=hidden_states.device),
             ]
 
-        logits = self.value_head(pooled)
+        logits = self.value_head(pooled.float())
         return {"logits": logits, "probabilities": self.value_softmax(logits)}
 
     def compute_loss(self, batch: Any, outputs: Any) -> torch.Tensor:
-        """Apply cross-entropy to the observed time-to-completion class."""
+        """Cross-entropy between the predicted return distribution and the return class."""
         if not isinstance(batch, Mapping):
             raise TypeError("RECAPValueCritic loss batches must be mappings.")
-        if self.return_key not in batch:
+        if self.target_key not in batch:
             raise KeyError(
-                f"RECAPValueCritic training batches require the {self.return_key!r} target."
+                f"RECAPValueCritic training batches require the {self.target_key!r} target."
             )
         if not isinstance(outputs, Mapping) or not torch.is_tensor(outputs.get("logits")):
             raise TypeError("RECAPValueCritic outputs must contain a logits tensor.")
@@ -862,12 +1110,86 @@ class RECAPValueCritic(Model):
                 "RECAPValueCritic logits must have shape "
                 f"[batch, {self.num_value_bins}], got {tuple(logits.shape)}."
             )
-        targets = self.returns_to_classes(batch[self.return_key], device=logits.device)
+        targets = torch.as_tensor(batch[self.target_key], device=logits.device).reshape(-1)
         if targets.shape[0] != logits.shape[0]:
             raise ValueError(
                 "RECAPValueCritic target count does not match the prediction batch size."
             )
-        return nn.functional.cross_entropy(logits, targets)
+        if targets.dtype.is_floating_point or bool(
+            ((targets < 0) | (targets >= self.num_value_bins)).any()
+        ):
+            raise ValueError(
+                f"{self.target_key!r} must hold integer classes in [0, {self.num_value_bins - 1}]."
+            )
+        return nn.functional.cross_entropy(logits.float(), targets.long())
+
+    def compute_metrics(self, batch: Any, outputs: Any) -> dict[str, float]:
+        logits = outputs["logits"].float()
+        targets = torch.as_tensor(batch[self.target_key], device=logits.device).reshape(-1)
+        predicted = logits.argmax(dim=-1)
+        classes = torch.arange(self.num_value_bins, device=logits.device)
+        expected = (outputs["probabilities"] * classes).sum(dim=-1)
+        return {
+            "accuracy": (predicted == targets).float().mean(),
+            "mean_abs_bin_error": (predicted - targets).abs().float().mean(),
+            "expected_abs_bin_error": (expected - targets).abs().mean(),
+        }
+
+    def optimizer_parameter_groups(self) -> list[dict[str, Any]]:
+        """Separate learning rates for the language model, LoRA adapters, vision tower and head."""
+        optimizer_config = (
+            (self.config.get("finetuning", {}) or {}).get("optimizer", {}) or {}
+        )
+        base = float(optimizer_config.get("learning_rate", 1.0e-5))
+        rates = {
+            "language": base,
+            "lora": float(optimizer_config.get("lora_learning_rate", base)),
+            "vision": float(optimizer_config.get("vision_learning_rate", base)),
+            "value_head": float(optimizer_config.get("value_head_learning_rate", base)),
+        }
+        groups: dict[str, list[nn.Parameter]] = {name: [] for name in rates}
+        for name, parameter in self.named_parameters():
+            if not parameter.requires_grad:
+                continue
+            if name.startswith("value_head"):
+                groups["value_head"].append(parameter)
+            elif "lora_A" in name or "lora_B" in name:
+                groups["lora"].append(parameter)
+            elif "visual" in name.split("."):
+                groups["vision"].append(parameter)
+            else:
+                groups["language"].append(parameter)
+        return [
+            {"params": params, "lr": rates[name]}
+            for name, params in groups.items()
+            if params
+        ]
+
+    def training_checkpoint_artifact(self) -> tuple[str, dict[str, torch.Tensor]]:
+        """Full model for ``full``; only the trainable tensors for ``lora`` and ``head``."""
+        if self.train_mode == "full":
+            return "model.safetensors", dict(self.state_dict())
+        state = self.state_dict()
+        trainable = {name for name, parameter in self.named_parameters() if parameter.requires_grad}
+        name = "lora.safetensors" if self.train_mode == "lora" else "value_head.safetensors"
+        return name, {key: state[key] for key in trainable}
+
+    def load_training_checkpoint_artifact(
+        self,
+        artifact_name: str,
+        tensors: Mapping[str, torch.Tensor],
+    ) -> None:
+        expected_name, expected = self.training_checkpoint_artifact()
+        if artifact_name != expected_name:
+            raise ValueError(
+                f"Checkpoint artifact {artifact_name!r} does not match the selected "
+                f"strategy; expected {expected_name!r}."
+            )
+        if set(tensors) != set(expected):
+            raise ValueError("Checkpoint tensors do not match this critic's trainable state.")
+        incompatible = self.load_state_dict(dict(tensors), strict=self.train_mode == "full")
+        if incompatible.unexpected_keys:
+            raise ValueError(f"Checkpoint has unexpected tensors: {incompatible.unexpected_keys}.")
 
 
 class ModelRegistry:

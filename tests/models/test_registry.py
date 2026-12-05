@@ -54,6 +54,41 @@ def test_model_training_step_runs_default_pipeline():
     assert torch.is_tensor(result["loss"])
 
 
+def test_default_training_step_reports_an_empty_metrics_mapping():
+    model = DummyModel({"device": "cpu", "dtype": "float32"})
+
+    result = model.training_step(torch.ones(1, 2))
+
+    assert result["metrics"] == {}
+
+
+def test_compute_metrics_hook_is_reported_as_python_floats_without_gradients():
+    class MetricModel(DummyModel):
+        def compute_metrics(self, batch, outputs):
+            assert not torch.is_grad_enabled()
+            return {"tensor": outputs.mean(), "count": 3, "flag": True}
+
+    model = MetricModel({"device": "cpu", "dtype": "float32"})
+
+    metrics = model.training_step(torch.ones(1, 2))["metrics"]
+
+    assert set(metrics) == {"tensor", "count", "flag"}
+    assert all(type(value) is float for value in metrics.values())
+    assert metrics["count"] == 3.0 and metrics["flag"] == 1.0
+
+
+@pytest.mark.parametrize("bad", [{"vector": torch.ones(2)}, {"text": "x"}, [("a", 1.0)]])
+def test_compute_metrics_rejects_non_scalar_values(bad):
+    class BadModel(DummyModel):
+        def compute_metrics(self, batch, outputs):
+            return bad
+
+    model = BadModel({"device": "cpu", "dtype": "float32"})
+
+    with pytest.raises(TypeError):
+        model.training_step(torch.ones(1, 2))
+
+
 def test_model_default_optimizer_groups_contain_trainable_parameters():
     model = RegisteredDummyModel({"device": "cpu", "dtype": "float32"})
     model.linear.bias.requires_grad_(False)
@@ -94,51 +129,6 @@ def test_model_requires_preprocess_and_loss_hooks():
 
     with pytest.raises(TypeError):
         IncompleteModel({"device": "cpu", "dtype": "float32"})
-
-
-def _make_recap_value_critic():
-    class TinyBackbone(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.embedding = torch.nn.Embedding(8, 2048)
-
-        def forward(self, input_ids, **kwargs):
-            return SimpleNamespace(last_hidden_state=self.embedding(input_ids))
-
-    model = RECAPValueCritic.__new__(RECAPValueCritic)
-    torch.nn.Module.__init__(model)
-    model.backbone = TinyBackbone()
-    model.value_head = torch.nn.Linear(2048, 201)
-    model.value_softmax = torch.nn.Softmax(dim=-1)
-    model.return_key = "return"
-    return model
-
-
-def test_recap_value_critic_maps_time_to_completion_to_saturated_bins():
-    classes = RECAPValueCritic.returns_to_classes(
-        torch.tensor([0.0, 7.9, 200.0, 251.0, -3.0])
-    )
-
-    assert torch.equal(classes, torch.tensor([0, 7, 200, 200, 0]))
-
-
-def test_recap_value_critic_training_step_returns_probabilities_and_backpropagates():
-    model = _make_recap_value_critic()
-    batch = {
-        "input_ids": torch.tensor([[1, 2, 3], [4, 5, 6]]),
-        "return": torch.tensor([2, 250]),
-    }
-
-    result = model.training_step(batch)
-
-    assert result["outputs"]["logits"].shape == (2, 201)
-    assert torch.allclose(
-        result["outputs"]["probabilities"].sum(dim=-1),
-        torch.ones(2),
-    )
-    result["loss"].backward()
-    assert model.value_head.weight.grad is not None
-    assert model.backbone.embedding.weight.grad is not None
 
 
 def test_recap_value_critic_is_registered():

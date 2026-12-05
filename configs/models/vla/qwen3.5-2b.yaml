@@ -62,11 +62,22 @@ input:
   prompt: "Task: {task}\n{state}\n{actions}\nEstimate how well the task is progressing."
 
 finetuning:
-  selected_strategy: full_finetune
+  selected_strategy: lora
+
+  # LoRA on the language model's linear layers (attention, linear-attention and MLP
+  # projections). The vision tower and the vision-to-language projector (merger) stay
+  # frozen. Rank/alpha/dropout are carried over from molmoact2.yaml.
+  lora:
+    rank: 64
+    alpha: 16
+    dropout: 0.05
+    target_modules: [q_proj, k_proj, v_proj, o_proj, in_proj_qkv, in_proj_z, out_proj,
+                     gate_proj, up_proj, down_proj]
 
   optimizer:
-    learning_rate: 1.0e-5          # language model
-    vision_learning_rate: 5.0e-6   # vision tower and merger
+    learning_rate: 1.0e-5          # language model (full_finetune)
+    lora_learning_rate: 1.0e-4     # LoRA adapters; typical LoRA rates are ~10x full fine-tuning
+    vision_learning_rate: 5.0e-6   # vision tower and merger (full_finetune)
     value_head_learning_rate: 5.0e-5
     betas: [0.9, 0.95]
     eps: 1.0e-6
@@ -79,12 +90,17 @@ finetuning:
     decay_learning_rate: 1.0e-6
 
   strategies:
-    # Train the whole network plus the value head.
+    # LoRA adapters on the language model plus the fully trained value head.
+    lora:
+      train_mode: lora
+      gradient_checkpointing: true
+
+    # Train every weight (vision tower included) plus the value head.
     full_finetune:
-      train_backbone: true
+      train_mode: full
       gradient_checkpointing: true
 
     # Freeze the backbone and train only the value head.
     head_only:
-      train_backbone: false
+      train_mode: head
       gradient_checkpointing: false

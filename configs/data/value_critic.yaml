@@ -28,8 +28,10 @@ sampling:
   tolerance_s: 1.0e-4
 
 loader:
-  batch_size: 16
-  num_workers: 4
+  # Global batch on a single GPU (training is not distributed).
+  batch_size: 32
+  # ml.g6e.2xlarge has 8 vCPUs; keep a couple free for the main process.
+  num_workers: 6
   shuffle: true
   pin_memory: true
   persistent_workers: true

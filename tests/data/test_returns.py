@@ -195,7 +195,12 @@ def test_shipped_critic_configs_compose():
     assert data_config["sampling"]["action_horizon"] == 10
     assert model_config["input"]["use_actions"] is True and model_config["input"]["use_state"] is True
     assert len(data_config["features"]["image_keys"]) == 3
-    assert model_config["finetuning"]["strategies"]["head_only"]["train_backbone"] is False
+    strategies = model_config["finetuning"]["strategies"]
+    assert model_config["finetuning"]["selected_strategy"] == "lora"
+    assert [strategies[n]["train_mode"] for n in ("lora", "full_finetune", "head_only")] == [
+        "lora", "full", "head",
+    ]
+    assert data_config["loader"]["batch_size"] == 32
 
 
 @pytest.mark.skipif(not (REAL_ROOT / "meta/episode_outcomes.json").is_file(),
