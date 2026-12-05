@@ -13,6 +13,19 @@ source:
   video_backend: null
   download_videos: true
 
+# Held-out episodes, evaluated every `training.validation.every_steps` updates (model
+# config). Whole episodes are held out, stratified by outcome so both are validated; they
+# are removed from training and recorded in the checkpoint identity. Set both counts to 0
+# to train on everything (for example the final run after choosing the step count).
+validation:
+  num_success: 2
+  num_failure: 3
+  seed: 42
+  # Explicit episode indices override the counts above.
+  episodes: null
+  # Evaluate every Nth frame; neighbors at 30 Hz are nearly identical.
+  frame_stride: 5
+
 features:
   # Cameras shown to the critic, in order.
   image_keys:

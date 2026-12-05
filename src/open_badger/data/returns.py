@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -131,6 +132,40 @@ def selected_episode_lengths(dataset: Any) -> dict[int, tuple[int, int]]:
     return lengths
 
 
+def split_validation_episodes(
+    outcomes: Mapping[int, bool],
+    candidates: Iterable[int],
+    *,
+    num_success: int,
+    num_failure: int,
+    seed: int,
+) -> tuple[list[int], list[int], list[int]]:
+    """Hold out whole episodes, stratified by outcome: ``(train, val_success, val_failure)``.
+
+    Stratifying guarantees both outcomes are validated; a purely random split of a dataset
+    with few successes can easily hold out none.
+    """
+    episodes = sorted({int(e) for e in candidates})
+    missing = [e for e in episodes if e not in outcomes]
+    if missing:
+        raise ValueError(f"No success/failure outcome for episodes: {missing}.")
+    successes = [e for e in episodes if outcomes[e]]
+    failures = [e for e in episodes if not outcomes[e]]
+    if num_success > len(successes) or num_failure > len(failures):
+        raise ValueError(
+            f"Cannot hold out {num_success} successes and {num_failure} failures from "
+            f"{len(successes)} successful and {len(failures)} failed episodes."
+        )
+    rng = random.Random(seed)
+    val_success = sorted(rng.sample(successes, num_success))
+    val_failure = sorted(rng.sample(failures, num_failure))
+    held_out = set(val_success) | set(val_failure)
+    train = [e for e in episodes if e not in held_out]
+    if not train:
+        raise ValueError("The validation split leaves no training episodes.")
+    return train, val_success, val_failure
+
+
 class ReturnLabeledDataset(Dataset):
     """Attach success, return and return-class labels to a ``LeRobotDataset``.
 
@@ -145,6 +180,8 @@ class ReturnLabeledDataset(Dataset):
         dataset: Any,
         outcomes: Mapping[int, bool],
         value_config: Mapping[str, Any],
+        *,
+        config: ReturnConfig | None = None,
     ) -> None:
         self.dataset = dataset
         self.meta = dataset.meta
@@ -152,7 +189,8 @@ class ReturnLabeledDataset(Dataset):
         missing = sorted(set(spans) - set(outcomes))
         if missing:
             raise ValueError(f"No success/failure outcome for selected episodes: {missing}.")
-        self.config = ReturnConfig.from_mapping(
+        # Train and validation wrappers must share one resolved config (same bin grid).
+        self.config = config or ReturnConfig.from_mapping(
             value_config, longest_episode=max(length for _, length in spans.values())
         )
         too_long = {e: n for e, (_, n) in spans.items() if n > self.config.max_episode_length}

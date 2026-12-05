@@ -233,6 +233,17 @@ Strategies (`finetuning.strategies` in the model config):
 - `full_finetune`: every weight trains, vision tower included.
 - `head_only`: the backbone is frozen and only the value head trains.
 
+Validation: `validation` in `configs/data/value_critic.yaml` holds out whole episodes
+(by default 2 successes and 3 failures, drawn with a fixed seed so both outcomes are
+validated). They are removed from training, recorded in the config and the checkpoint
+identity, and evaluated every `training.validation.every_steps` updates (every
+`frame_stride`-th frame). Metrics are logged per group (`val/success/*`,
+`val/failure/*`) and pooled (`val/*`); the pooled number is dominated by failures, so
+read the groups. `pred_success_mass` is the probability the critic puts on return
+classes better than the failure penalty (success-only), to compare with
+`true_success_rate`, a calibration check against the data's success rate. Set both
+counts to 0 to train on every episode, for example for the final run.
+
 Training is single-GPU. The critic data config uses a global batch of 32, and
 `train/data_wait_seconds` shows how long each update waited on the DataLoader. Camera
 frames and the task text are formatted with Qwen3.5's chat template and processor

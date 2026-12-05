@@ -168,7 +168,8 @@ def test_critic_job_config_builds_labeled_dataset_through_train_script(
     }))
     args = train_script._build_parser().parse_args(["--config", str(job_yaml), "--episodes", "1"])
 
-    model_config, _, dataset, metadata = train_script._prepare_training_data(args)
+    model_config, _, dataset, metadata, validation_sets = train_script._prepare_training_data(args)
+    assert validation_sets == {}
 
     assert isinstance(dataset, ReturnLabeledDataset)
     assert model_config["model"]["name"] == "recap_value_critic"
@@ -223,3 +224,103 @@ def test_real_dataset_outcomes_match_episode_lengths_and_label_ranges():
     last_success = next(e for e, ok in outcomes.items() if ok)
     start, length = spans[last_success]
     assert labeled._classes[start + length - 1].item() == 0
+
+
+def test_stratified_split_holds_out_whole_episodes_of_each_outcome():
+    from open_badger.data import split_validation_episodes
+
+    outcomes = {e: e < 10 for e in range(40)}  # 10 successes, 30 failures
+    split = split_validation_episodes(outcomes, range(40), num_success=2, num_failure=3, seed=7)
+    again = split_validation_episodes(outcomes, range(40), num_success=2, num_failure=3, seed=7)
+    other = split_validation_episodes(outcomes, range(40), num_success=2, num_failure=3, seed=8)
+
+    train, val_success, val_failure = split
+    assert split == again and split != other
+    assert len(train) == 35 and len(val_success) == 2 and len(val_failure) == 3
+    assert all(outcomes[e] for e in val_success) and not any(outcomes[e] for e in val_failure)
+    assert set(train).isdisjoint(val_success + val_failure)
+    assert sorted(train + val_success + val_failure) == list(range(40))
+
+
+def test_stratified_split_rejects_impossible_requests():
+    from open_badger.data import split_validation_episodes
+
+    outcomes = {0: True, 1: False, 2: False}
+    with pytest.raises(ValueError, match="Cannot hold out"):
+        split_validation_episodes(outcomes, range(3), num_success=2, num_failure=0, seed=0)
+    with pytest.raises(ValueError, match="no training episodes"):
+        split_validation_episodes(outcomes, range(3), num_success=1, num_failure=2, seed=0)
+    with pytest.raises(ValueError, match="No success/failure outcome"):
+        split_validation_episodes({0: True}, range(3), num_success=0, num_failure=0, seed=0)
+
+
+def prepare_with_validation(tmp_path, synthetic_lerobot_root, validation, episodes=None):
+    write_outcomes(synthetic_lerobot_root / OUTCOMES_RELATIVE_PATH, OUTCOMES)
+    data = {
+        "source": {"backend": "local", "dataset_id": "test/synthetic",
+                   "root": str(synthetic_lerobot_root), "episodes": episodes},
+        "features": {"image_keys": []},
+        "sampling": {"action_horizon": 0},
+        "loader": {"batch_size": 2, "num_workers": 0},
+        "validation": validation,
+    }
+    data_yaml = tmp_path / "data.yaml"
+    data_yaml.write_text(json.dumps(data))
+    job_yaml = tmp_path / "job.yaml"
+    job_yaml.write_text(json.dumps({
+        "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml")},
+        "data": {"config": str(data_yaml)},
+    }))
+    args = train_script._build_parser().parse_args(["--config", str(job_yaml)])
+    return train_script._prepare_training_data(args)
+
+
+def test_validation_split_removes_held_out_episodes_from_training(tmp_path, synthetic_lerobot_root):
+    _, data_config, train_set, metadata, validation_sets = prepare_with_validation(
+        tmp_path, synthetic_lerobot_root,
+        {"num_success": 1, "num_failure": 1, "seed": 3, "frame_stride": 2},
+    )
+
+    resolved = data_config["validation"]["resolved_episodes"]
+    held_failure = resolved["failure"][0]
+    assert set(validation_sets) == {"success", "failure"} and resolved["success"] == [0]
+    assert held_failure in (1, 2)
+    # Training keeps only the one remaining episode, and records it in the config.
+    train_episode = next(e for e in (1, 2) if e != held_failure)
+    assert data_config["source"]["episodes"] == [train_episode]
+    assert metadata.total_episodes == 1 and len(train_set) == SYNTHETIC_EPISODE_LENGTHS[train_episode]
+    assert {train_set[i]["episode_index"].item() for i in range(len(train_set))} == {train_episode}
+    # Validation frames come only from the held-out episodes and respect the frame stride.
+    for group, episode in (("success", 0), ("failure", held_failure)):
+        group_set = validation_sets[group]
+        assert {group_set[i]["episode_index"].item() for i in range(len(group_set))} == {episode}
+        assert len(group_set) == -(-SYNTHETIC_EPISODE_LENGTHS[episode] // 2)
+
+
+def test_validation_uses_one_bin_grid_for_train_and_validation(tmp_path, synthetic_lerobot_root):
+    *_, train_set, _, validation_sets = prepare_with_validation(
+        tmp_path, synthetic_lerobot_root, {"num_success": 1, "num_failure": 0, "seed": 0}
+    )
+
+    assert train_set.config == validation_sets["success"].dataset.config
+
+
+def test_validation_is_off_when_counts_are_zero(tmp_path, synthetic_lerobot_root):
+    *_, validation_sets = prepare_with_validation(
+        tmp_path, synthetic_lerobot_root, {"num_success": 0, "num_failure": 0}
+    )
+
+    assert validation_sets == {}
+
+
+def test_explicit_validation_episodes_override_the_counts(tmp_path, synthetic_lerobot_root):
+    validation_sets = prepare_with_validation(
+        tmp_path, synthetic_lerobot_root, {"episodes": [2], "num_success": 5}
+    )[-1]
+
+    assert set(validation_sets) == {"failure"}
+
+
+def test_validation_cannot_consume_every_episode(tmp_path, synthetic_lerobot_root):
+    with pytest.raises(ValueError, match="no training episodes"):
+        prepare_with_validation(tmp_path, synthetic_lerobot_root, {"episodes": [0, 1, 2]})

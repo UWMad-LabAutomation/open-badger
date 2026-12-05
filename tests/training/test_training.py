@@ -10,6 +10,7 @@ from open_badger.training.training import (
     build_optimizer,
     build_training_dataloader,
     load_training_config,
+    evaluate,
     seed_training,
     train,
 )
@@ -437,3 +438,101 @@ def test_build_optimizer_uses_model_parameter_groups():
     assert optimizer.param_groups[0]["lr"] == 0.03
     assert optimizer.defaults["lr"] == 0.1
     assert optimizer.defaults["betas"] == (0.8, 0.9)
+
+
+class ScoreModel(ToyModel):
+    """Loss is the mean of the batch's ``value``; reports a second metric."""
+
+    def training_step(self, batch):
+        loss = batch["value"].float().mean() + 0 * self.weight
+        return {"loss": loss, "metrics": {"double": loss.detach() * 2}}
+
+
+def value_batches(*values_per_batch):
+    return [{"value": torch.tensor(values)} for values in values_per_batch]
+
+
+def test_evaluate_weights_by_samples_per_group_and_pools_across_groups():
+    model = ScoreModel()
+    groups = {
+        "a": value_batches([1.0, 1.0, 1.0], [5.0]),   # mean over 4 samples = 2.0
+        "b": value_batches([10.0]),                   # mean over 1 sample = 10.0
+    }
+
+    metrics = evaluate(model, groups)
+
+    assert metrics["val/a/loss"] == 2.0 and metrics["val/a/double"] == 4.0
+    assert metrics["val/b/loss"] == 10.0
+    assert metrics["val/loss"] == (4 * 2.0 + 10.0) / 5
+    assert metrics["val/double"] == 2 * metrics["val/loss"]
+
+
+def test_evaluate_omits_the_group_level_for_a_single_all_group():
+    metrics = evaluate(ScoreModel(), {"all": value_batches([2.0])})
+
+    assert set(metrics) == {"val/loss", "val/double"}
+
+
+def test_evaluate_runs_without_gradients_and_restores_training_mode():
+    model = ScoreModel()
+    model.train()
+    modes = []
+    original = model.training_step
+
+    def recording_step(batch):
+        modes.append((model.training, torch.is_grad_enabled()))
+        return original(batch)
+
+    model.training_step = recording_step
+
+    evaluate(model, {"all": value_batches([1.0])})
+
+    assert modes == [(False, False)] and model.training is True
+
+
+def test_evaluate_rejects_empty_groups():
+    with pytest.raises(ValueError, match="no batches"):
+        evaluate(ScoreModel(), {"empty": []})
+
+
+def test_train_validates_on_schedule_and_logs_validation_metrics():
+    class RecordingLogger:
+        def __init__(self):
+            self.events = []
+
+        def log_metrics(self, metrics, *, step):
+            self.events.append((step, dict(metrics)))
+
+        def close(self):
+            pass
+
+    model = ToyModel()
+    calls = []
+
+    def validate():
+        calls.append(model.training)
+        return {"val/loss": 0.5}
+
+    logger = RecordingLogger()
+    train(
+        model,
+        [{"input": torch.tensor([1.0]), "target": torch.tensor([1.0])}],
+        torch.optim.SGD(model.parameters(), lr=0.1),
+        max_steps=5,
+        log_every_steps=100,
+        metric_logger=logger,
+        validate=validate,
+        validate_every_steps=2,
+    )
+
+    # Steps 2 and 4, plus the final step 5; training mode is restored after each pass.
+    assert [step for step, m in logger.events if "val/loss" in m] == [2, 4, 5]
+    assert len(calls) == 3 and model.training is True
+
+
+def test_train_requires_a_validation_interval():
+    with pytest.raises(ValueError, match="validate_every_steps"):
+        train(
+            ToyModel(), [{"input": torch.tensor([1.0]), "target": torch.tensor([1.0])}],
+            torch.optim.SGD(ToyModel().parameters(), lr=0.1), max_steps=1, validate=lambda: {},
+        )

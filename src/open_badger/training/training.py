@@ -205,6 +205,8 @@ def train(
     checkpoint_every_steps: int | None = None,
     checkpoint_callback: Callable[[int], None] | None = None,
     shuffle_seed: int = 0,
+    validate: Callable[[], Mapping[str, float]] | None = None,
+    validate_every_steps: int | None = None,
 ) -> TrainingResult:
     """Run training updates over an iterable of already-collated raw batches.
 
@@ -212,7 +214,12 @@ def train(
     built by :func:`build_training_dataloader`, epoch ``e`` is shuffled with
     ``shuffle_seed + e`` so resuming from ``start_step`` continues at exactly
     the next unseen batch without loading the skipped samples.
+
+    ``validate`` (called every ``validate_every_steps`` updates and at the end) returns
+    metrics that are logged at that step; see :func:`evaluate`.
     """
+    if validate is not None and (validate_every_steps is None or validate_every_steps < 1):
+        raise ValueError("validate requires a positive validate_every_steps.")
     if max_steps < 1:
         raise ValueError("max_steps must be positive.")
     if gradient_accumulation_steps < 1:
@@ -250,10 +257,7 @@ def train(
             wait_started = perf_counter()
             batch = next(batch_iterator)
             data_wait += perf_counter() - wait_started
-            if target_device is not None and not getattr(
-                model, "preprocessor_handles_device", False
-            ):
-                batch = _move_to_device(batch, target_device)
+            batch = _place_batch(model, batch, target_device)
             result = model.training_step(batch)
             if not isinstance(result, Mapping) or "loss" not in result:
                 raise TypeError("model.training_step() must return a mapping containing 'loss'.")
@@ -298,6 +302,11 @@ def train(
                 },
             }
             metric_logger.log_metrics(logged_metrics, step=step)
+        if validate is not None and (step % validate_every_steps == 0 or step == max_steps):
+            validation_metrics = validate()
+            model.train()
+            if metric_logger is not None:
+                metric_logger.log_metrics(dict(validation_metrics), step=step)
         if checkpoint_callback is not None and (
             step == max_steps
             or (
@@ -371,6 +380,75 @@ def _dataloader_stream(
         else:
             yield from loader
         epoch += 1
+
+
+def _place_batch(model: nn.Module, batch: Any, device: torch.device | None) -> Any:
+    """Move a batch to the device unless the model's preprocessor does it itself."""
+    if device is not None and not getattr(model, "preprocessor_handles_device", False):
+        return _move_to_device(batch, device)
+    return batch
+
+
+def _batch_size(batch: Mapping[str, Any]) -> int:
+    for value in batch.values():
+        if torch.is_tensor(value) and value.ndim > 0:
+            return int(value.shape[0])
+        if isinstance(value, list):
+            return len(value)
+    raise ValueError("Cannot infer the batch size from an empty or scalar-only batch.")
+
+
+def evaluate(
+    model: nn.Module,
+    groups: Mapping[str, Iterable[Mapping[str, Any]]],
+    *,
+    device: str | torch.device | None = None,
+) -> dict[str, float]:
+    """Sample-weighted mean loss and metrics over named validation groups, without gradients.
+
+    Returns ``val/<group>/<name>`` for each group plus pooled ``val/<name>`` over all groups
+    (the group level is omitted when there is a single group). The model is left in the
+    mode it was in before the call.
+    """
+    target_device = torch.device(device) if device is not None else getattr(model, "device", None)
+    step = getattr(model, "eval_step", None) or model.training_step
+    was_training = model.training
+    model.eval()
+    totals: dict[str, dict[str, float]] = {}
+    counts: dict[str, int] = {}
+    try:
+        with torch.no_grad():
+            for group, batches in groups.items():
+                totals[group], counts[group] = {}, 0
+                for batch in batches:
+                    batch = _place_batch(model, batch, target_device)
+                    result = step(batch)
+                    size = _batch_size(batch)
+                    values = {"loss": float(result["loss"].detach().float().item())}
+                    for name, value in (result.get("metrics") or {}).items():
+                        if torch.is_tensor(value):
+                            value = value.detach().float().item()
+                        if isinstance(value, (int, float)):
+                            values[str(name)] = float(value)
+                    for name, value in values.items():
+                        totals[group][name] = totals[group].get(name, 0.0) + value * size
+                    counts[group] += size
+    finally:
+        model.train(was_training)
+
+    metrics: dict[str, float] = {}
+    pooled: dict[str, float] = {}
+    for group, sums in totals.items():
+        if counts[group] == 0:
+            raise ValueError(f"Validation group {group!r} produced no batches.")
+        for name, total in sums.items():
+            if len(totals) > 1 or group != "all":
+                metrics[f"val/{group}/{name}"] = total / counts[group]
+            pooled[name] = pooled.get(name, 0.0) + total
+    total_count = sum(counts.values())
+    for name, total in pooled.items():
+        metrics[f"val/{name}"] = total / total_count
+    return metrics
 
 
 """Move batch tensors from system memory to GPU memory"""

@@ -1129,11 +1129,24 @@ class RECAPValueCritic(Model):
         predicted = logits.argmax(dim=-1)
         classes = torch.arange(self.num_value_bins, device=logits.device)
         expected = (outputs["probabilities"] * classes).sum(dim=-1)
-        return {
+        metrics = {
             "accuracy": (predicted == targets).float().mean(),
             "mean_abs_bin_error": (predicted - targets).abs().float().mean(),
             "expected_abs_bin_error": (expected - targets).abs().mean(),
         }
+        value = self.config.get("value") or {}
+        if value.get("max_episode_length") is not None:
+            # Classes whose grid return beats the failure penalty can only come from successes,
+            # so their probability mass is the model's predicted success probability.
+            from open_badger.data.returns import ReturnConfig, classes_to_returns
+
+            config = ReturnConfig.from_mapping(value)
+            grid = classes_to_returns(classes, config).to(logits.device)
+            success_classes = grid > -config.failure_penalty
+            metrics["pred_success_mass"] = outputs["probabilities"][:, success_classes].sum(-1).mean()
+            if torch.is_tensor(batch.get("success")):
+                metrics["true_success_rate"] = batch["success"].float().mean()
+        return metrics
 
     def optimizer_parameter_groups(self) -> list[dict[str, Any]]:
         """Separate learning rates for the language model, LoRA adapters, vision tower and head."""

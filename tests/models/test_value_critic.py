@@ -459,3 +459,34 @@ def test_lora_checkpoint_holds_only_trainable_tensors_and_round_trips():
     assert all(torch.equal(v, restored.state_dict()[k]) for k, v in tensors.items())
     with pytest.raises(ValueError, match="does not match"):
         restored.load_training_checkpoint_artifact("model.safetensors", tensors)
+
+
+def test_success_mass_metric_reads_probability_below_the_failure_penalty():
+    from open_badger.data.returns import ReturnConfig, classes_to_returns
+
+    model = make_critic()
+    model.config["value"] = {"num_bins": NUM_BINS, "failure_penalty": 1200.0, "max_episode_length": 1200}
+    grid = classes_to_returns(torch.arange(NUM_BINS), ReturnConfig.from_mapping(model.config["value"]))
+    best_success = int((grid > -1200.0).sum())  # classes 0..99 are success-only
+    assert best_success == 100
+    probabilities = torch.zeros(2, NUM_BINS)
+    probabilities[0, 5] = 1.0       # confident success
+    probabilities[1, 150] = 1.0     # confident failure
+    outputs = {"logits": probabilities.log().clamp(min=-30), "probabilities": probabilities}
+    batch = make_batch()
+    batch["success"] = torch.tensor([True, False])
+
+    metrics = model.compute_metrics(batch, outputs)
+
+    assert metrics["pred_success_mass"].item() == 0.5
+    assert metrics["true_success_rate"].item() == 0.5
+
+
+def test_success_mass_metric_is_skipped_without_a_fixed_episode_length():
+    model = make_critic()
+    model.config["value"] = {"max_episode_length": None}
+    probabilities = torch.full((2, NUM_BINS), 1.0 / NUM_BINS)
+
+    metrics = model.compute_metrics(make_batch(), {"logits": probabilities.log(), "probabilities": probabilities})
+
+    assert "pred_success_mass" not in metrics

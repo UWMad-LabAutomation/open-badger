@@ -66,8 +66,15 @@ def build_delta_timestamps(
     return delta_timestamps or None
 
 
-def open_lerobot_dataset(data_config: Mapping[str, Any]) -> LeRobotDataset:
-    """Open the configured source as a map-style ``LeRobotDataset``."""
+def open_lerobot_dataset(
+    data_config: Mapping[str, Any],
+    *,
+    episodes: Iterable[int] | None = None,
+) -> LeRobotDataset:
+    """Open the configured source as a map-style ``LeRobotDataset``.
+
+    ``episodes`` overrides ``data.source.episodes`` (used for train/validation splits).
+    """
     source = data_config.get("source", {}) or {}
     sampling = data_config.get("sampling", {}) or {}
     dataset_id = source.get("dataset_id")
@@ -86,7 +93,7 @@ def open_lerobot_dataset(data_config: Mapping[str, Any]) -> LeRobotDataset:
     tolerance_s = float(sampling.get("tolerance_s", DEFAULT_TOLERANCE_S))
 
     metadata = LeRobotDatasetMetadata(str(dataset_id), root=root, revision=revision)
-    episodes = source.get("episodes")
+    episodes = source.get("episodes") if episodes is None else list(episodes)
     if episodes is not None:
         episodes = [int(episode) for episode in episodes]
         invalid = sorted(

@@ -7,6 +7,8 @@ from .returns import (
     episode_returns,
     load_episode_outcomes,
     returns_to_classes,
+    selected_episode_lengths,
+    split_validation_episodes,
 )
 from .schema import DatasetMetadata, FeatureMetadata
 
@@ -22,4 +24,6 @@ __all__ = [
     "load_episode_outcomes",
     "open_lerobot_dataset",
     "returns_to_classes",
+    "selected_episode_lengths",
+    "split_validation_episodes",
 ]

@@ -9,14 +9,17 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Subset
 
 from open_badger.data import (
     OUTCOMES_RELATIVE_PATH,
     DatasetMetadata,
+    ReturnConfig,
     ReturnLabeledDataset,
     load_episode_outcomes,
     open_lerobot_dataset,
+    selected_episode_lengths,
+    split_validation_episodes,
 )
 from open_badger.logging import ExperimentLogger, default_run_name
 from open_badger.training.checkpointing import TrainingCheckpointManager
@@ -24,6 +27,7 @@ from open_badger.training.training import (
     build_model,
     build_optimizer,
     build_training_dataloader,
+    evaluate,
     load_training_config,
     seed_training,
     train,
@@ -231,7 +235,7 @@ def _apply_gradient_checkpointing_override(
 
 def _prepare_training_data(
     args: argparse.Namespace,
-) -> tuple[dict[str, Any], dict[str, Any], Dataset, DatasetMetadata]:
+) -> tuple[dict[str, Any], dict[str, Any], Dataset, DatasetMetadata, dict[str, Dataset]]:
     model_config, data_config = load_training_config(args.config, strategy=args.strategy)
     _apply_gradient_checkpointing_override(model_config, args.gradient_checkpointing)
     model_training = model_config.get("training", {}) or {}
@@ -263,17 +267,90 @@ def _prepare_training_data(
         embodiment_config["normalize_gripper"] = args.normalize_gripper
         data_config["embodiment"] = embodiment_config
 
-    dataset = open_lerobot_dataset(data_config)
-    if len(dataset) == 0:
+    full = open_lerobot_dataset(data_config)
+    if len(full) == 0:
         raise ValueError("The selected dataset episodes contain no frames.")
-    metadata = DatasetMetadata.from_lerobot(dataset)
     value_config = model_config.get("value")
+    outcomes = return_config = None
     if value_config:
         # Value critics train on per-frame return classes derived from episode outcomes.
-        outcomes_path = source.get("outcomes_path") or Path(dataset.root) / OUTCOMES_RELATIVE_PATH
-        dataset = ReturnLabeledDataset(dataset, load_episode_outcomes(outcomes_path), value_config)
+        outcomes_path = source.get("outcomes_path") or Path(full.root) / OUTCOMES_RELATIVE_PATH
+        outcomes = load_episode_outcomes(outcomes_path)
+        lengths = selected_episode_lengths(full)
+        # Resolved once from every candidate episode so train and validation share a bin grid.
+        return_config = ReturnConfig.from_mapping(
+            value_config, longest_episode=max(n for _, n in lengths.values())
+        )
+    candidates = sorted(full.episodes if full.episodes is not None else range(full.meta.total_episodes))
+    validation_episodes = _split_validation(data_config, candidates, outcomes)
+
+    def wrap(dataset: Any) -> Dataset:
+        if not value_config:
+            return dataset
+        return ReturnLabeledDataset(dataset, outcomes, value_config, config=return_config)
+
+    train_raw = full
+    validation_sets: dict[str, Dataset] = {}
+    if validation_episodes:
+        held_out = {e for episodes in validation_episodes.values() for e in episodes}
+        data_config["source"]["episodes"] = [e for e in candidates if e not in held_out]
+        data_config["validation"] = {
+            **(data_config.get("validation") or {}),
+            "resolved_episodes": validation_episodes,
+        }
+        train_raw = open_lerobot_dataset(data_config)
+        stride = max(1, int((data_config["validation"] or {}).get("frame_stride", 1)))
+        for group, episodes in validation_episodes.items():
+            group_dataset = wrap(open_lerobot_dataset(data_config, episodes=episodes))
+            validation_sets[group] = Subset(group_dataset, range(0, len(group_dataset), stride))
+    metadata = DatasetMetadata.from_lerobot(train_raw)
     model_config["data"] = data_config
-    return model_config, data_config, dataset, metadata
+    return model_config, data_config, wrap(train_raw), metadata, validation_sets
+
+
+def _split_validation(
+    data_config: Mapping[str, Any],
+    candidates: list[int],
+    outcomes: Mapping[int, bool] | None,
+) -> dict[str, list[int]]:
+    """Resolve held-out validation episodes into named groups (empty when disabled).
+
+    ``validation.episodes`` lists them explicitly; otherwise ``num_success`` and
+    ``num_failure`` are drawn with ``seed``, stratified by episode outcome.
+    """
+    validation = data_config.get("validation") or {}
+    explicit = validation.get("episodes")
+    num_success = int(validation.get("num_success", 0))
+    num_failure = int(validation.get("num_failure", 0))
+    if explicit:
+        episodes = sorted({int(e) for e in explicit})
+        unknown = sorted(set(episodes) - set(candidates))
+        if unknown:
+            raise ValueError(f"validation.episodes are not selected training candidates: {unknown}.")
+        if outcomes is None:
+            groups = {"all": episodes}
+        else:
+            groups = {
+                "success": [e for e in episodes if outcomes[e]],
+                "failure": [e for e in episodes if not outcomes[e]],
+            }
+    elif num_success or num_failure:
+        if outcomes is None:
+            raise ValueError(
+                "validation.num_success/num_failure need episode outcomes (value critics); "
+                "list validation.episodes explicitly otherwise."
+            )
+        _, held_success, held_failure = split_validation_episodes(
+            outcomes, candidates, num_success=num_success, num_failure=num_failure,
+            seed=int(validation.get("seed", 0)),
+        )
+        groups = {"success": held_success, "failure": held_failure}
+    else:
+        return {}
+    groups = {name: eps for name, eps in groups.items() if eps}
+    if sum(len(eps) for eps in groups.values()) >= len(candidates):
+        raise ValueError("The validation split leaves no training episodes.")
+    return groups
 
 
 def _apply_loader_overrides(args: argparse.Namespace, data_config: dict[str, Any]) -> None:
@@ -495,6 +572,7 @@ def _run_training(
     model: torch.nn.Module,
     *,
     shuffle_seed: int,
+    validation_sets: Mapping[str, Dataset] | None = None,
 ) -> None:
     model_training = model_config.get("training", {}) or {}
     optimizer_config = (model_config.get("finetuning", {}) or {}).get("optimizer", {}) or {}
@@ -532,6 +610,28 @@ def _run_training(
         max_updates=max_updates,
         start_update=start_update,
     )
+    validate = None
+    validate_every = int((model_training.get("validation", {}) or {}).get("every_steps") or 0)
+    if validation_sets and validate_every > 0:
+        device = model_config.get("runtime", {}).get("device")
+        loader_config = {
+            **(data_config.get("loader", {}) or {}),
+            "shuffle": False,
+            "persistent_workers": False,
+            "drop_last": False,
+        }
+        validation_loaders = {
+            name: build_training_dataloader(dataset, {"loader": loader_config})
+            for name, dataset in validation_sets.items()
+        }
+        validate = lambda: evaluate(model, validation_loaders, device=device)  # noqa: E731
+        print(
+            "Validation every "
+            f"{validate_every} updates on {sum(len(d) for d in validation_sets.values())} frames: "
+            + ", ".join(
+                f"{name}={len(d)}" for name, d in validation_sets.items()
+            )
+        )
     try:
         result = train(
             model,
@@ -551,6 +651,8 @@ def _run_training(
                 model, optimizer, step=update
             ),
             shuffle_seed=shuffle_seed,
+            validate=validate,
+            validate_every_steps=validate_every if validate else None,
         )
     finally:
         logger.close()
@@ -561,7 +663,7 @@ def _run_training(
 
 def main() -> None:
     args = _build_parser().parse_args()
-    model_config, data_config, dataset, metadata = _prepare_training_data(args)
+    model_config, data_config, dataset, metadata, validation_sets = _prepare_training_data(args)
     _apply_loader_overrides(args, data_config)
     model = build_model(
         model_config,
@@ -594,6 +696,7 @@ def main() -> None:
         batches,
         model,
         shuffle_seed=shuffle_seed,
+        validation_sets=validation_sets,
     )
 
 
