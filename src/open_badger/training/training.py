@@ -245,8 +245,11 @@ def train(
         step_started = perf_counter()
         accumulated_loss = 0.0
         accumulated_metrics: dict[str, float] = {}
+        data_wait = 0.0
         for _ in range(gradient_accumulation_steps):
+            wait_started = perf_counter()
             batch = next(batch_iterator)
+            data_wait += perf_counter() - wait_started
             if target_device is not None and not getattr(
                 model, "preprocessor_handles_device", False
             ):
@@ -286,6 +289,9 @@ def train(
             logged_metrics = {
                 "train/loss": last_loss,
                 "train/update_time_seconds": perf_counter() - step_started,
+                # Time spent waiting for the DataLoader; near update_time_seconds means
+                # data loading (video decoding) is the bottleneck, not the GPU.
+                "train/data_wait_seconds": data_wait,
                 **{
                     f"train/{name}": value
                     for name, value in last_metrics.items()

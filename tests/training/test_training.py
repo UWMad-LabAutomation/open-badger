@@ -113,6 +113,8 @@ def test_train_logs_metrics_on_interval_and_final_step():
     assert [step for step, _ in logger.events] == [2, 3]
     assert all("train/loss" in metrics for _, metrics in logger.events)
     assert all("train/update_time_seconds" in metrics for _, metrics in logger.events)
+    assert all(0 <= metrics["train/data_wait_seconds"] <= metrics["train/update_time_seconds"]
+               for _, metrics in logger.events)
     assert all("train/train_loss" in metrics for _, metrics in logger.events)
 
 

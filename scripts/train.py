@@ -164,7 +164,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--resume-from",
-        help="Resume from a checkpoint directory or the latest checkpoint.",
+        help="Resume from a checkpoint directory, 'latest', or 'auto' (latest if one "
+        "exists, else start fresh; for preemptible jobs that restart themselves).",
     )
     parser.add_argument("--log-every-steps", type=int, help="Override training.logging.every_steps.")
     parser.add_argument(
@@ -184,8 +185,14 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--wandb-entity", help="Override the W&B entity.")
     parser.add_argument("--wandb-run-name", help="Override the W&B run name.")
     parser.add_argument(
+        "--wandb-run-id",
+        help="Stable W&B run id; a restarted job with the same id resumes the same run "
+        "(also read from OPEN_BADGER_RUN_ID).",
+    )
+    parser.add_argument("--wandb-group", help="Override the W&B run group.")
+    parser.add_argument(
         "--wandb-mode",
-        choices=("online", "offline"),
+        choices=("online", "offline", "disabled"),
         help="Override W&B logging mode.",
     )
     smoke_tests = parser.add_mutually_exclusive_group()
@@ -290,6 +297,16 @@ def _selected_episodes(data_config: Mapping[str, Any]) -> list[int] | None:
     return None if episodes is None else sorted({int(episode) for episode in episodes})
 
 
+def _resolve_resume(
+    resume_from: str | None,
+    checkpoint_manager: TrainingCheckpointManager,
+) -> str | None:
+    """Turn 'auto' into 'latest' when a checkpoint exists, else None (fresh start)."""
+    if resume_from != "auto":
+        return resume_from
+    return "latest" if (checkpoint_manager.directory / "latest.json").is_file() else None
+
+
 def _prepare_checkpointing(
     args: argparse.Namespace,
     model_config: Mapping[str, Any],
@@ -383,6 +400,7 @@ def _prepare_checkpointing(
         if args.resume_from is not None
         else checkpointing_config.get("resume_from")
     )
+    resume_from = _resolve_resume(resume_from, checkpoint_manager)
     start_update = (
         checkpoint_manager.load(resume_from, model, optimizer)
         if resume_from
@@ -427,6 +445,8 @@ def _create_training_logger(
         "entity": args.wandb_entity,
         "run_name": args.wandb_run_name,
         "mode": args.wandb_mode,
+        "run_id": args.wandb_run_id,
+        "group": args.wandb_group,
     }
     if any(value is not None for value in wandb_overrides.values()):
         wandb_config = dict(logging_config.get("wandb", {}) or {})

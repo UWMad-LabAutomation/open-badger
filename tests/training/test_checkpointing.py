@@ -79,3 +79,17 @@ def test_checkpoint_rejects_identity_mismatch(tmp_path):
 
     with pytest.raises(ValueError, match="does not match"):
         other_run.load("latest", other_model, torch.optim.AdamW(other_model.parameters()))
+
+
+def test_resume_auto_starts_fresh_until_a_checkpoint_exists(tmp_path):
+    from scripts.train import _resolve_resume
+
+    model = TinyModel()
+    optimizer = torch.optim.AdamW(model.parameters())
+    manager = TrainingCheckpointManager(tmp_path / "ckpt", keep_last_n=1, identity={})
+
+    assert _resolve_resume("auto", manager) is None
+    assert _resolve_resume(None, manager) is None
+    assert _resolve_resume("latest", manager) == "latest"
+    manager.save(model, optimizer, step=1)
+    assert _resolve_resume("auto", manager) == "latest"
