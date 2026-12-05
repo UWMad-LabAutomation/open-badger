@@ -1,3 +1,3 @@
-from .registry import Model, ModelRegistry, MolmoAct2
+from .registry import Model, ModelRegistry, MolmoAct2, RECAPValueCritic
 
-__all__ = ["Model", "ModelRegistry", "MolmoAct2"]
+__all__ = ["Model", "ModelRegistry", "MolmoAct2", "RECAPValueCritic"]

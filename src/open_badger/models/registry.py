@@ -683,6 +683,166 @@ class MolmoAct2(Model):
         raise TypeError("Official MolmoAct2 outputs must be a (loss, metrics) tuple or tensor.")
 
 
+class RECAPValueCritic(Model):
+    """Distributional time-to-completion critic used by RECAP-style training.
+
+    The 201 output classes represent 0 through 199 steps remaining and a
+    saturated final class for 200 or more steps.
+    """
+
+    model_name = "recap_value_critic"
+    hidden_size = 2048
+    num_value_bins = 201
+    max_value_class = num_value_bins - 1
+
+    def build_network(self) -> None:
+        try:
+            from transformers import AutoModelForVision2Seq
+        except ImportError as exc:
+            raise ImportError(
+                "RECAPValueCritic requires transformers; install the project's model dependencies."
+            ) from exc
+
+        model_config = self.config.get("model", self.config) or {}
+        checkpoint_config = model_config.get("checkpoint", {}) or {}
+        if isinstance(checkpoint_config, Mapping):
+            checkpoint = (
+                checkpoint_config.get("repo_id")
+                or checkpoint_config.get("path")
+                or model_config.get("pretrained_model_name_or_path")
+            )
+            revision = checkpoint_config.get("revision")
+        else:
+            checkpoint = checkpoint_config
+            revision = None
+        if checkpoint is None:
+            raise ValueError(
+                "RECAPValueCritic requires `model.checkpoint.repo_id` (or "
+                "`model.checkpoint.path`) for a compatible 2048-wide vision-language model."
+            )
+
+        load_kwargs: dict[str, Any] = {"torch_dtype": self.dtype}
+        if revision is not None:
+            load_kwargs["revision"] = revision
+        pretrained_model = AutoModelForVision2Seq.from_pretrained(
+            str(checkpoint),
+            **load_kwargs,
+        )
+        backbone = getattr(pretrained_model, "model", None)
+        if not isinstance(backbone, nn.Module):
+            raise TypeError(
+                "RECAPValueCritic requires a conditional vision-language model exposing "
+                "its backbone as `.model`."
+            )
+
+        text_config = getattr(pretrained_model.config, "text_config", pretrained_model.config)
+        configured_hidden_size = getattr(text_config, "hidden_size", None)
+        if configured_hidden_size is not None and configured_hidden_size != self.hidden_size:
+            raise ValueError(
+                f"RECAPValueCritic requires a {self.hidden_size}-wide backbone, got "
+                f"{configured_hidden_size}."
+            )
+        if hasattr(pretrained_model, "lm_head"):
+            del pretrained_model.lm_head
+
+        self.backbone = backbone
+        self.value_head = nn.Linear(self.hidden_size, self.num_value_bins)
+        self.value_softmax = nn.Softmax(dim=-1)
+        self.return_key = str(model_config.get("return_key", "return"))
+        self.to(device=self.device, dtype=self.dtype)
+
+    @staticmethod
+    def returns_to_classes(returns: Any, *, device: torch.device | None = None) -> torch.Tensor:
+        """Map observed steps-to-completion to zero-based RECAP target classes."""
+        values = torch.as_tensor(returns, dtype=torch.float32, device=device)
+        if values.ndim > 2 or (values.ndim == 2 and values.shape[-1] != 1):
+            raise ValueError(
+                "RECAP return targets must contain one scalar per example, "
+                f"got shape {tuple(values.shape)}."
+            )
+        if not bool(torch.isfinite(values).all()):
+            raise ValueError("RECAP return targets must be finite.")
+        return torch.floor(values.reshape(-1)).to(dtype=torch.long).clamp(
+            min=0,
+            max=RECAPValueCritic.max_value_class,
+        )
+
+    def preprocess_batch(self, batch: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Remove the return target and pass model-ready VLM inputs to the backbone."""
+        if not isinstance(batch, Mapping):
+            raise TypeError("RECAPValueCritic expects a mapping batch.")
+        return {key: value for key, value in batch.items() if key != self.return_key}
+
+    def forward(
+        self,
+        inputs: Mapping[str, Any],
+        **kwargs: Any,
+    ) -> dict[str, torch.Tensor]:
+        """Return value logits and their normalized distribution over completion bins."""
+        if not isinstance(inputs, Mapping):
+            raise TypeError("RECAPValueCritic.forward() expects a VLM input mapping.")
+        model_inputs = dict(inputs)
+        attention_mask = model_inputs.get("attention_mask")
+        kwargs.setdefault("return_dict", True)
+        outputs = self.backbone(**model_inputs, **kwargs)
+        hidden_states = getattr(outputs, "last_hidden_state", None)
+        if not torch.is_tensor(hidden_states) or hidden_states.ndim != 3:
+            raise TypeError("RECAPValueCritic backbone must return [batch, sequence, hidden] states.")
+        if hidden_states.shape[-1] != self.hidden_size:
+            raise ValueError(
+                f"RECAPValueCritic backbone returned hidden size {hidden_states.shape[-1]}, "
+                f"expected {self.hidden_size}."
+            )
+
+        if attention_mask is None:
+            pooled = hidden_states[:, -1]
+        else:
+            if not torch.is_tensor(attention_mask) or attention_mask.ndim != 2:
+                raise ValueError("RECAPValueCritic attention_mask must have shape [batch, sequence].")
+            if attention_mask.shape != hidden_states.shape[:2]:
+                raise ValueError(
+                    "RECAPValueCritic attention_mask shape must match the backbone batch "
+                    "and sequence dimensions."
+                )
+            positions = torch.arange(
+                attention_mask.shape[1],
+                device=attention_mask.device,
+            ).expand_as(attention_mask)
+            last_valid_positions = positions.masked_fill(attention_mask == 0, -1).amax(dim=1)
+            if bool((last_valid_positions < 0).any()):
+                raise ValueError("RECAPValueCritic received an example with no unmasked tokens.")
+            pooled = hidden_states[
+                torch.arange(hidden_states.shape[0], device=hidden_states.device),
+                last_valid_positions.to(device=hidden_states.device),
+            ]
+
+        logits = self.value_head(pooled)
+        return {"logits": logits, "probabilities": self.value_softmax(logits)}
+
+    def compute_loss(self, batch: Any, outputs: Any) -> torch.Tensor:
+        """Apply cross-entropy to the observed time-to-completion class."""
+        if not isinstance(batch, Mapping):
+            raise TypeError("RECAPValueCritic loss batches must be mappings.")
+        if self.return_key not in batch:
+            raise KeyError(
+                f"RECAPValueCritic training batches require the {self.return_key!r} target."
+            )
+        if not isinstance(outputs, Mapping) or not torch.is_tensor(outputs.get("logits")):
+            raise TypeError("RECAPValueCritic outputs must contain a logits tensor.")
+        logits = outputs["logits"]
+        if logits.ndim != 2 or logits.shape[-1] != self.num_value_bins:
+            raise ValueError(
+                "RECAPValueCritic logits must have shape "
+                f"[batch, {self.num_value_bins}], got {tuple(logits.shape)}."
+            )
+        targets = self.returns_to_classes(batch[self.return_key], device=logits.device)
+        if targets.shape[0] != logits.shape[0]:
+            raise ValueError(
+                "RECAPValueCritic target count does not match the prediction batch size."
+            )
+        return nn.functional.cross_entropy(logits, targets)
+
+
 class ModelRegistry:
     """Factory and registry for concrete model implementations."""
 
@@ -744,6 +904,7 @@ class ModelRegistry:
 
 
 ModelRegistry.register("molmoact2")(MolmoAct2)
+ModelRegistry.register("recap_value_critic")(RECAPValueCritic)
 
 
-__all__ = ["Model", "ModelRegistry", "MolmoAct2"]
+__all__ = ["Model", "ModelRegistry", "MolmoAct2", "RECAPValueCritic"]

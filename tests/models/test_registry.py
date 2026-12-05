@@ -1,7 +1,9 @@
+from types import SimpleNamespace
+
 import pytest
 import torch
 
-from open_badger.models import Model, ModelRegistry, MolmoAct2
+from open_badger.models import Model, ModelRegistry, MolmoAct2, RECAPValueCritic
 
 
 class DummyModel(Model):
@@ -92,3 +94,52 @@ def test_model_requires_preprocess_and_loss_hooks():
 
     with pytest.raises(TypeError):
         IncompleteModel({"device": "cpu", "dtype": "float32"})
+
+
+def _make_recap_value_critic():
+    class TinyBackbone(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.embedding = torch.nn.Embedding(8, 2048)
+
+        def forward(self, input_ids, **kwargs):
+            return SimpleNamespace(last_hidden_state=self.embedding(input_ids))
+
+    model = RECAPValueCritic.__new__(RECAPValueCritic)
+    torch.nn.Module.__init__(model)
+    model.backbone = TinyBackbone()
+    model.value_head = torch.nn.Linear(2048, 201)
+    model.value_softmax = torch.nn.Softmax(dim=-1)
+    model.return_key = "return"
+    return model
+
+
+def test_recap_value_critic_maps_time_to_completion_to_saturated_bins():
+    classes = RECAPValueCritic.returns_to_classes(
+        torch.tensor([0.0, 7.9, 200.0, 251.0, -3.0])
+    )
+
+    assert torch.equal(classes, torch.tensor([0, 7, 200, 200, 0]))
+
+
+def test_recap_value_critic_training_step_returns_probabilities_and_backpropagates():
+    model = _make_recap_value_critic()
+    batch = {
+        "input_ids": torch.tensor([[1, 2, 3], [4, 5, 6]]),
+        "return": torch.tensor([2, 250]),
+    }
+
+    result = model.training_step(batch)
+
+    assert result["outputs"]["logits"].shape == (2, 201)
+    assert torch.allclose(
+        result["outputs"]["probabilities"].sum(dim=-1),
+        torch.ones(2),
+    )
+    result["loss"].backward()
+    assert model.value_head.weight.grad is not None
+    assert model.backbone.embedding.weight.grad is not None
+
+
+def test_recap_value_critic_is_registered():
+    assert ModelRegistry.get("recap_value_critic") is RECAPValueCritic
