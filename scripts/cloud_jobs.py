@@ -90,6 +90,8 @@ def submit_sagemaker(
     host_environment: dict[str, str],
 ) -> int:
     config = load_launch_config(args.config)
+    if args.max_runtime_seconds is not None:
+        config["max_runtime_seconds"] = args.max_runtime_seconds
     job_name = args.job_name or make_job_name()
     environment = build_environment(
         config, job_name, host_environment=host_environment, git_sha=git_sha(REPOSITORY_ROOT)
@@ -136,6 +138,12 @@ def build_parser() -> argparse.ArgumentParser:
     sagemaker = commands.add_parser("sagemaker", help="Submit a SageMaker training job.")
     sagemaker.add_argument("--config", type=Path, default=DEFAULT_LAUNCH_CONFIG)
     sagemaker.add_argument("--job-name", help="Defaults to a timestamped open-badger-... name.")
+    sagemaker.add_argument(
+        "--max-runtime-seconds",
+        type=int,
+        help="Override the config's runtime cap; SageMaker stops the job when it is reached. "
+        "Use a small value (for example 1800) for probes.",
+    )
     sagemaker.add_argument("--submit", action="store_true", help="Actually launch (default: dry run).")
     sagemaker.add_argument(
         "train_args", nargs="*", help="Extra scripts/train.py arguments, after a literal --."

@@ -16,14 +16,19 @@ runtime:
   dtype: bfloat16
 
 training:
-  max_steps: 50000
+  # Passes over the training frames, converted to updates from the dataset size and batch
+  # size (35 training episodes at batch 32 is ~1,135 updates per epoch). --epochs or
+  # --max-updates override this, and max_steps is used only when epochs is null.
+  epochs: 4
+  max_steps: null
   gradient_accumulation_steps: 1
   mixed_precision: bf16
   seed: 42
 
   checkpointing:
-    save_every_steps: 1000
-    keep_last_n: 3
+    # Aligned with validation so the best step can be chosen; LoRA checkpoints are small.
+    save_every_steps: 500
+    keep_last_n: 8
     resume_from: null
 
   validation:
@@ -57,7 +62,9 @@ input:
   # state-only value V(o). Needs the data config's action_horizon >= 1 (and the data
   # config to match when false, e.g. 0 to skip loading actions).
   use_actions: true
-  num_levels: 256
+  # Quantization levels per value. 1000 keeps 3-digit tokens but resolves per-step motion
+  # (~1-2.5 levels per frame vs ~0.25-0.65 at 256).
+  num_levels: 1000
   # Placeholders: {task}, {state}, {actions}. Disabled blocks render empty.
   prompt: "Task: {task}\n{state}\n{actions}\nEstimate how well the task is progressing."
 
@@ -66,10 +73,11 @@ finetuning:
 
   # LoRA on the language model's linear layers (attention, linear-attention and MLP
   # projections). The vision tower and the vision-to-language projector (merger) stay
-  # frozen. Rank/alpha/dropout are carried over from molmoact2.yaml.
+  # frozen. Rank and dropout are carried over from molmoact2.yaml; alpha 64 gives an
+  # alpha/rank scale of 1.0 (MolmoAct2's 16 would be 0.25).
   lora:
     rank: 64
-    alpha: 16
+    alpha: 64
     dropout: 0.05
     target_modules: [q_proj, k_proj, v_proj, o_proj, in_proj_qkv, in_proj_z, out_proj,
                      gate_proj, up_proj, down_proj]

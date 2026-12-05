@@ -27,8 +27,9 @@ s3:
 
 training:
   config: configs/training/train_value_critic.yaml
-  # Extra scripts/train.py arguments. Checkpoint size matters here: every save is synced to S3.
-  args: ["--max-updates", "1000"]
+  # Extra scripts/train.py arguments; empty trains for the model config's epochs. Pass
+  # `--max-updates 50` after `--` on the command line for a short probe.
+  args: []
 
 wandb:
   enabled: true

@@ -262,3 +262,15 @@ def test_generated_train_command_is_accepted_by_train_py_and_is_valid_bash():
     ][0]
     assert subprocess.run(["bash", "-n"], input=script, text=True).returncode == 0
     assert shlex.split(script.splitlines()[-1])[:3] == ["exec", "python3", "scripts/train.py"]
+
+
+def test_max_runtime_flag_caps_the_job_and_the_spot_wait(launch_env, capsys):
+    code = cloud_jobs.main(
+        ["sagemaker", "--config", str(launch_env), "--job-name", JOB, "--max-runtime-seconds", "900"],
+        client_factory=FakeAws(), host_environment={"WANDB_API_KEY": "k"},
+    )
+
+    request = json.loads(capsys.readouterr().out.split("\n\nCode archive")[0])
+    assert code == 0
+    # The spot wait is never below the runtime cap (7200 s configured, so it stays).
+    assert request["StoppingCondition"] == {"MaxRuntimeInSeconds": 900, "MaxWaitTimeInSeconds": 7200}
