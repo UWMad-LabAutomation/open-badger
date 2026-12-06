@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,9 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_LAUNCH_CONFIG = REPOSITORY_ROOT / "configs/launch/sagemaker.yaml"
 
 ClientFactory = Callable[..., Any]
+LOG_GROUP = "/aws/sagemaker/TrainingJobs"
+TERMINAL_STATUSES = {"Completed", "Failed", "Stopped"}
+EXPIRED_CREDENTIAL_CODES = {"ExpiredToken", "ExpiredTokenException", "RequestExpired"}
 
 
 def _default_client(service: str, **kwargs: Any) -> Any:
@@ -92,7 +96,8 @@ def submit_sagemaker(
     args: argparse.Namespace,
     client_factory: ClientFactory,
     host_environment: dict[str, str],
-) -> int:
+) -> tuple[int, str | None]:
+    """Build (and with ``--submit``, launch) the job: ``(exit code, job name if submitted)``."""
     config = load_launch_config(args.config)
     if args.max_runtime_seconds is not None:
         config["max_runtime_seconds"] = args.max_runtime_seconds
@@ -114,9 +119,9 @@ def submit_sagemaker(
         print(f"\nMissing required settings: {', '.join(missing)}", file=sys.stderr)
     if not args.submit:
         print("\nDry run: nothing uploaded or submitted. Pass --submit to launch (this costs money).")
-        return 0
+        return 0, None
     if missing:
-        return 2
+        return 2, None
 
     region = config["region"]
     bucket, key = _split_s3_uri(job_s3_uris(config, job_name)["code"])
@@ -126,7 +131,97 @@ def submit_sagemaker(
     client_factory("sagemaker", region_name=region).create_training_job(**request)
     print(f"\nSubmitted training job {job_name} in {region}.")
     print(f"  aws sagemaker describe-training-job --training-job-name {job_name} --region {region}")
-    return 0
+    return 0, job_name
+
+
+def _log_events(logs: Any, job_name: str, start_ms: int) -> list[dict[str, Any]]:
+    """Events from the job's CloudWatch streams at or after ``start_ms`` (empty until they exist)."""
+    events: list[dict[str, Any]] = []
+    token = None
+    while True:
+        kwargs: dict[str, Any] = {
+            "logGroupName": LOG_GROUP,
+            "logStreamNamePrefix": job_name,
+            "startTime": start_ms,
+            "interleaved": True,
+        }
+        if token:
+            kwargs["nextToken"] = token
+        try:
+            page = logs.filter_log_events(**kwargs)
+        except Exception as error:  # noqa: BLE001 - the group/stream appear once the container starts
+            if getattr(error, "response", {}).get("Error", {}).get("Code") == "ResourceNotFoundException":
+                return events
+            raise
+        events.extend(page.get("events", []))
+        token = page.get("nextToken")
+        if not token:
+            return events
+
+
+def follow_job(
+    job_name: str,
+    region: str,
+    client_factory: ClientFactory,
+    *,
+    poll_seconds: float = 10.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Stream status changes and container logs to the terminal until the job finishes.
+
+    Returns 0 if the job completed, 1 if it failed or was stopped, 3 if the AWS credentials
+    expired, and 130 if interrupted with Ctrl-C (the job keeps running; reattach with
+    ``follow``).
+    """
+    sagemaker = client_factory("sagemaker", region_name=region)
+    logs = client_factory("logs", region_name=region)
+    seen_transitions: set[tuple[Any, Any]] = set()
+    last_ms, seen_at_last = 0, set()
+
+    def drain_logs() -> None:
+        nonlocal last_ms, seen_at_last
+        for event in _log_events(logs, job_name, last_ms):
+            if event["timestamp"] == last_ms and event["eventId"] in seen_at_last:
+                continue
+            if event["timestamp"] > last_ms:
+                last_ms, seen_at_last = event["timestamp"], set()
+            seen_at_last.add(event["eventId"])
+            print(event["message"].rstrip(), flush=True)
+
+    try:
+        while True:
+            job = sagemaker.describe_training_job(TrainingJobName=job_name)
+            for step in job.get("SecondaryStatusTransitions", []):
+                key = (step["Status"], step["StartTime"])
+                if key not in seen_transitions:
+                    seen_transitions.add(key)
+                    print(f"[status {step['StartTime']:%H:%M:%S}] {step['Status']}: "
+                          f"{step.get('StatusMessage', '')}", flush=True)
+            drain_logs()
+            if job["TrainingJobStatus"] in TERMINAL_STATUSES:
+                drain_logs()
+                break
+            sleep(poll_seconds)
+    except Exception as error:  # noqa: BLE001 - only expired credentials are handled here
+        code = getattr(error, "response", {}).get("Error", {}).get("Code")
+        if code not in EXPIRED_CREDENTIAL_CODES:
+            raise
+        print(f"\nAWS credentials expired; job {job_name} is unaffected and keeps running. "
+              "Sign in again and reattach:\n  aws login\n"
+              f"  tools/aws/run.sh python3 scripts/cloud_jobs.py follow {job_name}")
+        return 3
+    except KeyboardInterrupt:
+        print(f"\nDetached; job {job_name} keeps running (and billing). Reattach with:\n"
+              f"  scripts/cloud_jobs.py follow {job_name}\nStop it with:\n"
+              f"  aws sagemaker stop-training-job --training-job-name {job_name} --region {region}")
+        return 130
+    status = job["TrainingJobStatus"]
+    print(f"\nJob {job_name} {status}: {job.get('SecondaryStatus')}", end="")
+    if job.get("FailureReason"):
+        print(f"\n  failure reason: {job['FailureReason']}", end="")
+    print(f"\n  training time: {job.get('TrainingTimeInSeconds', '?')} s, "
+          f"billable: {job.get('BillableTimeInSeconds', '?')} s")
+    return 0 if status == "Completed" else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -150,8 +245,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sagemaker.add_argument("--submit", action="store_true", help="Actually launch (default: dry run).")
     sagemaker.add_argument(
+        "--follow",
+        action="store_true",
+        help="After submitting, stream status changes and logs until the job finishes "
+        "(Ctrl-C detaches; the job keeps running).",
+    )
+    sagemaker.add_argument(
         "train_args", nargs="*", help="Extra scripts/train.py arguments, after a literal --."
     )
+
+    follow = commands.add_parser("follow", help="Stream status and logs of a running job.")
+    follow.add_argument("job_name")
+    follow.add_argument("--config", type=Path, default=DEFAULT_LAUNCH_CONFIG)
+    follow.add_argument("--region", help="Defaults to the launch config's region.")
+    follow.add_argument("--poll-seconds", type=float, default=10.0)
     return parser
 
 
@@ -160,13 +267,20 @@ def main(
     *,
     client_factory: ClientFactory = _default_client,
     host_environment: dict[str, str] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "stage-data":
         return stage_data(args, client_factory)
-    return submit_sagemaker(
-        args, client_factory, dict(os.environ if host_environment is None else host_environment)
-    )
+    if args.command == "follow":
+        region = args.region or load_launch_config(args.config)["region"]
+        return follow_job(args.job_name, region, client_factory, poll_seconds=args.poll_seconds, sleep=sleep)
+    environment = dict(os.environ if host_environment is None else host_environment)
+    code, job_name = submit_sagemaker(args, client_factory, environment)
+    if code == 0 and job_name and args.follow:
+        region = load_launch_config(args.config)["region"]
+        return follow_job(job_name, region, client_factory, sleep=sleep)
+    return code
 
 
 if __name__ == "__main__":

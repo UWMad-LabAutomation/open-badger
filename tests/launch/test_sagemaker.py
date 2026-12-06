@@ -314,3 +314,149 @@ def test_git_sha_reports_commit_and_dirty_state(tmp_path):
     assert sha and not sha.endswith("-dirty")
     (tmp_path / "f.txt").write_text("b")
     assert cloud_jobs.git_sha(tmp_path) == f"{sha}-dirty"
+
+
+class FakeFollowAws:
+    """Scripted SageMaker + CloudWatch clients for streaming tests."""
+
+    def __init__(self, jobs, pages):
+        self.jobs, self.pages, self.calls = list(jobs), list(pages), []
+
+    def __call__(self, service, **kwargs):
+        self.service = service
+        return self
+
+    def describe_training_job(self, TrainingJobName):
+        self.calls.append(("describe", TrainingJobName))
+        return self.jobs.pop(0) if len(self.jobs) > 1 else self.jobs[0]
+
+    def filter_log_events(self, **kwargs):
+        self.calls.append(("logs", kwargs["startTime"]))
+        page = self.pages.pop(0) if self.pages else {"events": []}
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+
+def transition(status, minute, message=""):
+    return {"Status": status, "StartTime": datetime(2026, 12, 6, 0, minute, 0, tzinfo=UTC),
+            "StatusMessage": message}
+
+
+def event(event_id, ts, message):
+    return {"eventId": event_id, "timestamp": ts, "message": message + "\n"}
+
+
+def test_follow_streams_transitions_and_logs_once_and_returns_zero_on_success(capsys):
+    waiting = {"TrainingJobStatus": "InProgress", "SecondaryStatus": "Starting",
+               "SecondaryStatusTransitions": [transition("Starting", 1, "Launching instance")]}
+    running = {"TrainingJobStatus": "InProgress", "SecondaryStatus": "Training",
+               "SecondaryStatusTransitions": [transition("Starting", 1, "Launching instance"),
+                                              transition("Training", 5, "Training image download")]}
+    done = {"TrainingJobStatus": "Completed", "SecondaryStatus": "Completed", "TrainingTimeInSeconds": 600,
+            "BillableTimeInSeconds": 660,
+            "SecondaryStatusTransitions": running["SecondaryStatusTransitions"]}
+    aws = FakeFollowAws(
+        [waiting, running, done],
+        [{"events": []}, {"events": [event("a", 100, "step 1"), event("b", 100, "step 2")]},
+         # The second poll re-reports step 2 (same timestamp, same id) plus a new line.
+         {"events": [event("b", 100, "step 2"), event("c", 200, "step 3")]}, {"events": []}],
+    )
+
+    code = cloud_jobs.follow_job("job", "us-east-1", aws, sleep=lambda _: None)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out.count("Launching instance") == 1 and out.count("Training image download") == 1
+    assert [line for line in out.splitlines() if line.startswith("step")] == ["step 1", "step 2", "step 3"]
+    assert "Completed" in out and "training time: 600 s, billable: 660 s" in out
+
+
+def test_follow_reports_failures_and_tolerates_missing_log_streams(capsys):
+    from botocore.exceptions import ClientError
+
+    missing = ClientError({"Error": {"Code": "ResourceNotFoundException", "Message": "no group"}}, "FilterLogEvents")
+    failed = {"TrainingJobStatus": "Failed", "SecondaryStatus": "Failed",
+              "FailureReason": "ClientError: out of memory", "SecondaryStatusTransitions": []}
+    aws = FakeFollowAws([failed], [missing, missing])
+
+    code = cloud_jobs.follow_job("job", "us-east-1", aws, sleep=lambda _: None)
+
+    out = capsys.readouterr().out
+    assert code == 1 and "failure reason: ClientError: out of memory" in out
+
+
+def test_follow_ctrl_c_detaches_without_stopping_the_job(capsys):
+    running = {"TrainingJobStatus": "InProgress", "SecondaryStatus": "Training",
+               "SecondaryStatusTransitions": []}
+    aws = FakeFollowAws([running], [])
+
+    def interrupt(_):
+        raise KeyboardInterrupt
+
+    code = cloud_jobs.follow_job("job-x", "us-east-1", aws, sleep=interrupt)
+
+    out = capsys.readouterr().out
+    assert code == 130 and "keeps running" in out and "follow job-x" in out and "stop-training-job" in out
+    assert not any(call[0] == "stop" for call in aws.calls)
+
+
+def test_submit_with_follow_attaches_to_the_new_job(launch_env, capsys):
+    class Aws(FakeAws):
+        def describe_training_job(self, TrainingJobName):
+            self.created.append(("describe", TrainingJobName))
+            return {"TrainingJobStatus": "Completed", "SecondaryStatus": "Completed",
+                    "SecondaryStatusTransitions": []}
+
+        def filter_log_events(self, **kwargs):
+            return {"events": []}
+
+    aws = Aws()
+
+    code = cloud_jobs.main(
+        ["sagemaker", "--config", str(launch_env), "--job-name", JOB, "--submit", "--follow"],
+        client_factory=aws, host_environment={"WANDB_API_KEY": "k"}, sleep=lambda _: None,
+    )
+
+    assert code == 0 and aws.jobs[0]["TrainingJobName"] == JOB
+    assert ("describe", JOB) in aws.created
+
+
+def test_follow_command_uses_the_config_region(launch_env):
+    aws = FakeFollowAws([{"TrainingJobStatus": "Stopped", "SecondaryStatus": "Stopped",
+                          "SecondaryStatusTransitions": []}], [])
+    seen = []
+
+    def factory(service, **kwargs):
+        seen.append(kwargs)
+        return aws
+
+    code = cloud_jobs.main(["follow", "job-1", "--config", str(launch_env)], client_factory=factory)
+
+    assert code == 1 and all(kw == {"region_name": "us-east-1"} for kw in seen)
+
+
+def test_follow_survives_expired_credentials_with_clear_instructions(capsys):
+    from botocore.exceptions import ClientError
+
+    class Expired(FakeFollowAws):
+        def describe_training_job(self, TrainingJobName):
+            raise ClientError({"Error": {"Code": "ExpiredTokenException", "Message": "expired"}},
+                              "DescribeTrainingJob")
+
+    code = cloud_jobs.follow_job("job-7", "us-east-1", Expired([{}], []), sleep=lambda _: None)
+
+    out = capsys.readouterr().out
+    assert code == 3 and "keeps running" in out and "aws login" in out and "follow job-7" in out
+
+
+def test_follow_does_not_swallow_other_aws_errors():
+    from botocore.exceptions import ClientError
+
+    class Denied(FakeFollowAws):
+        def describe_training_job(self, TrainingJobName):
+            raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}},
+                              "DescribeTrainingJob")
+
+    with pytest.raises(ClientError, match="AccessDenied"):
+        cloud_jobs.follow_job("job", "us-east-1", Denied([{}], []), sleep=lambda _: None)

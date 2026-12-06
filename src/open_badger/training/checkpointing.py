@@ -193,13 +193,15 @@ class TrainingCheckpointManager:
             raise ValueError(f"Checkpoint does not match this run configuration: {mismatches}.")
 
     def _prune_checkpoints(self) -> None:
+        # Newest = highest training step, not latest modification time: restored or synced
+        # checkpoints (for example after a spot restart) get arbitrary timestamps.
         checkpoints = sorted(
             (
                 path
                 for path in self.directory.iterdir()
                 if path.is_dir() and _CHECKPOINT_NAME.fullmatch(path.name)
             ),
-            key=lambda path: path.stat().st_mtime_ns,
+            key=lambda path: (int(path.name.split("-")[1]), path.stat().st_mtime_ns),
             reverse=True,
         )
         for old_checkpoint in checkpoints[self.keep_last_n :]:

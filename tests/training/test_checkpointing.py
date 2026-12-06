@@ -93,3 +93,25 @@ def test_resume_auto_starts_fresh_until_a_checkpoint_exists(tmp_path):
     assert _resolve_resume("latest", manager) == "latest"
     manager.save(model, optimizer, step=1)
     assert _resolve_resume("auto", manager) == "latest"
+
+
+def test_retention_keeps_the_highest_steps_even_when_modification_times_disagree(tmp_path):
+    import os
+
+    model = TinyModel()
+    optimizer = torch.optim.AdamW(model.parameters())
+    roomy = TrainingCheckpointManager(tmp_path / "ckpt", keep_last_n=3, identity={})
+    for step in (1, 2, 3):
+        roomy.save(model, optimizer, step=step)
+    # Simulate a restore from S3: the newest step ends up with the oldest timestamp.
+    for step, age in ((1, 0), (2, 100), (3, 200)):
+        path = roomy.directory / f"checkpoint-{step:08d}"
+        os.utime(path, (1_000_000 - age, 1_000_000 - age))
+
+    manager = TrainingCheckpointManager(tmp_path / "ckpt", keep_last_n=2, identity={})
+    manager.save(model, optimizer, step=4)
+
+    assert sorted(p.name for p in manager.directory.glob("checkpoint-*")) == [
+        "checkpoint-00000003",
+        "checkpoint-00000004",
+    ]
