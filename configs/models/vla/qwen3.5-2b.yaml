@@ -92,7 +92,11 @@ finetuning:
     weight_decay: 0.0
     grad_clip_norm: 1.0
 
+  # Linear warmup, then cosine decay to decay_learning_rate (measured against the largest group
+  # rate, here the LoRA rate, so 1e-6 is 1% of it). decay_steps null decays over the remaining
+  # updates. `type: constant` (or omitting it) keeps a flat rate.
   scheduler:
+    type: cosine
     warmup_steps: 200
     decay_steps: null
     decay_learning_rate: 1.0e-6

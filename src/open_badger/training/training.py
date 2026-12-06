@@ -8,6 +8,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any
 
+import math
 import random
 import torch
 from torch import nn
@@ -149,6 +150,43 @@ def build_optimizer(model: nn.Module, model_config: Mapping[str, Any]) -> Optimi
     )
 
 
+def build_lr_schedule(
+    scheduler_config: Mapping[str, Any],
+    *,
+    max_steps: int,
+    peak_lr: float,
+) -> Callable[[int], float] | None:
+    """Learning-rate multiplier for 1-based update ``step``, or None for a constant rate.
+
+    ``type: cosine``: linear warmup over ``warmup_steps`` to the base rate, then a cosine decay
+    over ``decay_steps`` (null: the remaining updates) down to ``decay_learning_rate``, which is
+    expressed against ``peak_lr`` (the largest group rate). Every group scales by the same factor.
+    Without a ``type`` the rate stays constant, so configs that carry unused scheduler settings
+    keep their behavior.
+    """
+    kind = str(scheduler_config.get("type", "constant")).lower()
+    if kind == "constant":
+        return None
+    if kind != "cosine":
+        raise ValueError(f"Unsupported scheduler type {kind!r}; use 'constant' or 'cosine'.")
+    warmup = int(scheduler_config.get("warmup_steps", 0))
+    if warmup < 0 or peak_lr <= 0:
+        raise ValueError("warmup_steps must be non-negative and the base learning rate positive.")
+    decay_steps = scheduler_config.get("decay_steps")
+    decay = int(decay_steps) if decay_steps is not None else max(max_steps - warmup, 1)
+    if decay < 1:
+        raise ValueError("decay_steps must be positive.")
+    floor = min(max(float(scheduler_config.get("decay_learning_rate", 0.0)) / peak_lr, 0.0), 1.0)
+
+    def factor(step: int) -> float:
+        if warmup and step <= warmup:
+            return step / warmup
+        progress = min(max((step - warmup) / decay, 0.0), 1.0)
+        return floor + (1.0 - floor) * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+    return factor
+
+
 def build_training_dataloader(
     dataset: Dataset,
     data_config: Mapping[str, Any],
@@ -207,6 +245,7 @@ def train(
     shuffle_seed: int = 0,
     validate: Callable[[], Mapping[str, float]] | None = None,
     validate_every_steps: int | None = None,
+    lr_schedule: Callable[[int], float] | None = None,
 ) -> TrainingResult:
     """Run training updates over an iterable of already-collated raw batches.
 
@@ -216,7 +255,9 @@ def train(
     the next unseen batch without loading the skipped samples.
 
     ``validate`` (called every ``validate_every_steps`` updates and at the end) returns
-    metrics that are logged at that step; see :func:`evaluate`.
+    metrics that are logged at that step; see :func:`evaluate`. ``lr_schedule`` maps an update
+    number to a multiplier of each group's ``initial_lr`` (recorded in the optimizer state, so a
+    resumed run scales the original rate, not the already-scheduled one).
     """
     if validate is not None and (validate_every_steps is None or validate_every_steps < 1):
         raise ValueError("validate requires a positive validate_every_steps.")
@@ -239,6 +280,8 @@ def train(
         else getattr(model, "device", None)
     )
     model.train()
+    for group in optimizer.param_groups:
+        group.setdefault("initial_lr", group["lr"])
     batch_iterator = _batch_stream(
         batches,
         skip_batches=start_step * gradient_accumulation_steps,
@@ -283,6 +326,10 @@ def train(
 
         if max_grad_norm is not None:
             nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
+        if lr_schedule is not None:
+            multiplier = lr_schedule(step)
+            for group in optimizer.param_groups:
+                group["lr"] = group["initial_lr"] * multiplier
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
         last_loss = accumulated_loss
@@ -297,6 +344,7 @@ def train(
                 # data loading (video decoding) is the bottleneck, not the GPU.
                 "train/data_wait_seconds": data_wait,
                 **_gpu_memory_metrics(target_device),
+                **{f"train/lr_group{i}": group["lr"] for i, group in enumerate(optimizer.param_groups)},
                 **{
                     f"train/{name}": value
                     for name, value in last_metrics.items()

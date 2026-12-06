@@ -573,3 +573,79 @@ def test_gpu_memory_metric_is_empty_without_cuda_and_reports_gb_with_it(monkeypa
     assert training._gpu_memory_metrics(torch.device("cuda:0")) == {
         "train/gpu_peak_allocated_gb": 3.5
     }
+
+
+def test_cosine_schedule_warms_up_decays_and_floors():
+    from open_badger.training.training import build_lr_schedule
+
+    factor = build_lr_schedule(
+        {"type": "cosine", "warmup_steps": 100, "decay_steps": None, "decay_learning_rate": 1e-6},
+        max_steps=1100, peak_lr=1e-4,
+    )
+
+    assert factor(50) == pytest.approx(0.5) and factor(100) == pytest.approx(1.0)   # linear warmup
+    assert factor(600) == pytest.approx(0.505, abs=1e-3)                             # cosine midpoint (floor 0.01)
+    assert factor(1100) == pytest.approx(0.01) and factor(5000) == pytest.approx(0.01)
+    rates = [factor(s) for s in range(100, 1101, 50)]
+    assert rates == sorted(rates, reverse=True)                                      # monotone decay
+
+
+def test_schedule_is_opt_in_and_validates_its_settings():
+    from open_badger.training.training import build_lr_schedule
+
+    assert build_lr_schedule({"warmup_steps": 200}, max_steps=10, peak_lr=1e-4) is None
+    assert build_lr_schedule({"type": "constant"}, max_steps=10, peak_lr=1e-4) is None
+    with pytest.raises(ValueError, match="Unsupported scheduler"):
+        build_lr_schedule({"type": "exponential"}, max_steps=10, peak_lr=1e-4)
+    with pytest.raises(ValueError, match="warmup_steps"):
+        build_lr_schedule({"type": "cosine", "warmup_steps": -1}, max_steps=10, peak_lr=1e-4)
+
+
+def test_train_applies_the_schedule_to_every_group_and_logs_the_rates():
+    class RecordingLogger:
+        def __init__(self):
+            self.events = []
+
+        def log_metrics(self, metrics, *, step):
+            self.events.append((step, dict(metrics)))
+
+        def close(self):
+            pass
+
+    model = ToyModel()
+    extra = torch.nn.Parameter(torch.tensor(1.0))
+    optimizer = torch.optim.SGD([{"params": [model.weight], "lr": 0.1}, {"params": [extra], "lr": 0.02}])
+    seen = []
+    original = optimizer.step
+    optimizer.step = lambda: (seen.append([g["lr"] for g in optimizer.param_groups]), original())[1]
+    logger = RecordingLogger()
+
+    train(
+        model, [{"input": torch.tensor([1.0]), "target": torch.tensor([1.0])}], optimizer,
+        max_steps=3, log_every_steps=1, metric_logger=logger, lr_schedule=lambda step: step / 4,
+    )
+
+    assert seen == [pytest.approx([0.025, 0.005]), pytest.approx([0.05, 0.01]), pytest.approx([0.075, 0.015])]
+    assert logger.events[-1][1]["train/lr_group0"] == pytest.approx(0.075)
+    assert logger.events[-1][1]["train/lr_group1"] == pytest.approx(0.015)
+
+
+def test_resumed_runs_scale_the_original_rate_not_the_scheduled_one():
+    schedule = lambda step: 1.0 / step  # noqa: E731 - distinctive per-step values
+    batch = [{"input": torch.tensor([1.0]), "target": torch.tensor([1.0])}]
+    first = ToyModel()
+    first_optimizer = torch.optim.SGD(first.parameters(), lr=0.1)
+    train(first, batch, first_optimizer, max_steps=2, lr_schedule=schedule)
+    saved = first_optimizer.state_dict()                    # lr is now 0.1 / 2 = 0.05
+
+    resumed = ToyModel()
+    resumed_optimizer = torch.optim.SGD(resumed.parameters(), lr=0.1)
+    resumed_optimizer.load_state_dict(saved)
+    seen = []
+    original = resumed_optimizer.step
+    resumed_optimizer.step = lambda: (seen.append(resumed_optimizer.param_groups[0]["lr"]), original())[1]
+
+    train(resumed, batch, resumed_optimizer, max_steps=3, start_step=2, lr_schedule=schedule)
+
+    assert saved["param_groups"][0]["initial_lr"] == 0.1 and saved["param_groups"][0]["lr"] == 0.05
+    assert seen == [pytest.approx(0.1 / 3)]                 # 0.1 * schedule(3), not 0.05 * schedule(3)

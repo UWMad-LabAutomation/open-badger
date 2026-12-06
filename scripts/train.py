@@ -26,6 +26,7 @@ from open_badger.logging import ExperimentLogger, default_run_name
 from open_badger.training.checkpointing import TrainingCheckpointManager
 from open_badger.training.training import (
     build_model,
+    build_lr_schedule,
     build_optimizer,
     build_training_dataloader,
     evaluate,
@@ -644,6 +645,11 @@ def _run_training(
         max_updates=max_updates,
         start_update=start_update,
     )
+    lr_schedule = build_lr_schedule(
+        (model_config.get("finetuning", {}) or {}).get("scheduler", {}) or {},
+        max_steps=max_updates,
+        peak_lr=max(group.get("initial_lr", group["lr"]) for group in optimizer.param_groups),
+    )
     validate = None
     validate_every = int((model_training.get("validation", {}) or {}).get("every_steps") or 0)
     if validation_sets and validate_every > 0:
@@ -687,6 +693,7 @@ def _run_training(
             shuffle_seed=shuffle_seed,
             validate=validate,
             validate_every_steps=validate_every if validate else None,
+            lr_schedule=lr_schedule,
         )
     finally:
         logger.close()

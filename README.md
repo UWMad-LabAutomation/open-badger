@@ -312,10 +312,12 @@ CHTC job must set `OPEN_BADGER_LAUNCHER=chtc` and `OPEN_BADGER_RUN_ID`, and use
 - Local and Hugging Face sources are supported by the current entry point. The
   SageMaker launcher is tested only with fake AWS clients and has not been run against a
   real account; CHTC launching is not implemented.
-- The generic loop currently uses a constant learning rate and has no
-  validation or distributed-training path. `finetuning.scheduler`,
-  `training.validation`, and `training.mixed_precision` are not consumed;
-  `runtime.dtype` sets the model dtype, but the loop does not add an AMP
+- The learning rate is constant unless `finetuning.scheduler.type: cosine` is set
+  (linear warmup, then cosine decay to `decay_learning_rate`, applied to every
+  parameter group; the value critic config enables it). Hold-out validation is
+  available where a data config defines `validation` (the value critic's does).
+  There is no distributed-training path. `training.mixed_precision` is not
+  consumed; `runtime.dtype` sets the model dtype, but the loop does not add an AMP
   autocast/scaler context.
 - `runtime.backend`, `runtime.requires_grad`, and the `optimization` block are
   placeholders and do not affect execution. Trainable parameters are selected
