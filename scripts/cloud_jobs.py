@@ -43,14 +43,18 @@ def _default_client(service: str, **kwargs: Any) -> Any:
 
 
 def git_sha(root: Path) -> str | None:
-    """Short commit hash, suffixed ``-dirty`` when the tree has uncommitted changes."""
+    """Short commit hash, suffixed ``-dirty`` when the tree has uncommitted changes.
+
+    ``safe.directory=*`` lets git read a repo owned by another user, as when run in a container
+    against a mounted checkout.
+    """
     try:
         sha = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+            ["git", "-c", "safe.directory=*", "-C", str(root), "rev-parse", "--short", "HEAD"],
             capture_output=True, text=True, check=True,
         ).stdout.strip()
         dirty = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain"],
+            ["git", "-c", "safe.directory=*", "-C", str(root), "status", "--porcelain"],
             capture_output=True, text=True, check=True,
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):

@@ -7,9 +7,8 @@ re-pushing the large image. Nothing here talks to AWS: it only builds request da
 
 from __future__ import annotations
 
-import shlex
 import tarfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -107,18 +106,37 @@ def build_train_args(
     return args
 
 
-def build_entrypoint_script(train_args: Iterable[str]) -> str:
-    """Shell run inside the container: unpack the code archive, then train."""
-    directories = " ".join(f"{IMAGE_ROOT}/{d}" for d in ("src/open_badger", "scripts", "configs"))
-    return "\n".join(
-        [
-            "set -euo pipefail",
-            f"cd {IMAGE_ROOT}",
-            f"rm -rf {directories}",
-            f"tar -xzf {CODE_ARCHIVE} -C {IMAGE_ROOT}",
-            f"exec python3 scripts/train.py {shlex.join(train_args)}",
-        ]
-    )
+# ``bash -c SCRIPT train ARGS...`` makes each ContainerArguments element a separate "$@" word, so
+# the script stays short. SageMaker limits every entrypoint/argument element to 256 characters.
+ENTRYPOINT_SCRIPT = (
+    f"set -euo pipefail; cd {IMAGE_ROOT}; rm -rf src/open_badger scripts configs; "
+    f'tar -xzf {CODE_ARCHIVE} -C {IMAGE_ROOT}; exec python3 scripts/train.py "$@"'
+)
+MAX_CONTAINER_ARGUMENT_CHARS = 256
+MAX_ENVIRONMENT_VALUE_CHARS = 512
+
+
+def validate_request_limits(request: Mapping[str, Any]) -> None:
+    """Reject values SageMaker's API would refuse, so failures show up in a dry run."""
+    spec = request["AlgorithmSpecification"]
+    too_long = [
+        item[:60] + "..."
+        for item in [*spec["ContainerEntrypoint"], *spec["ContainerArguments"]]
+        if len(item) > MAX_CONTAINER_ARGUMENT_CHARS
+    ]
+    if too_long:
+        raise ValueError(
+            f"SageMaker limits each container entrypoint/argument to "
+            f"{MAX_CONTAINER_ARGUMENT_CHARS} characters; too long: {too_long}"
+        )
+    long_env = [
+        name for name, value in request.get("Environment", {}).items()
+        if len(value) > MAX_ENVIRONMENT_VALUE_CHARS
+    ]
+    if long_env:
+        raise ValueError(
+            f"SageMaker limits environment values to {MAX_ENVIRONMENT_VALUE_CHARS} characters: {long_env}"
+        )
 
 
 def build_environment(
@@ -187,10 +205,8 @@ def build_training_job_request(
         "AlgorithmSpecification": {
             "TrainingImage": config.get("image_uri") or "<image_uri>",
             "TrainingInputMode": "File",
-            "ContainerEntrypoint": ["bash", "-c"],
-            "ContainerArguments": [
-                build_entrypoint_script(build_train_args(config, job_name, extra_args))
-            ],
+            "ContainerEntrypoint": ["bash", "-c", ENTRYPOINT_SCRIPT, "train"],
+            "ContainerArguments": build_train_args(config, job_name, extra_args),
         },
         "InputDataConfig": [
             channel("dataset", _lookup(config, "s3.dataset_uri") or "<s3.dataset_uri>"),
@@ -209,6 +225,7 @@ def build_training_job_request(
     }
     if spot.get("enabled", False):
         request["EnableManagedSpotTraining"] = True
+    validate_request_limits(request)
     return request
 
 

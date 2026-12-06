@@ -1,9 +1,9 @@
 # SageMaker training-job settings for scripts/cloud_jobs.py. Required values left null
 # are shown as placeholders in dry runs and rejected on --submit.
 
-region: null          # e.g. us-east-1
-role_arn: null        # IAM role SageMaker assumes (S3 + ECR access)
-image_uri: null       # ECR image built from tools/docker/Dockerfile (see tools/aws/bootstrap.sh)
+region: us-east-1
+role_arn: arn:aws:iam::817210751739:role/OpenBadgerSageMakerRole  # SageMaker assumes this (S3 + ECR access)
+image_uri: 817210751739.dkr.ecr.us-east-1.amazonaws.com/open-badger:dev  # from tools/aws/bootstrap.sh ecr-push
 
 # One NVIDIA L40S (48 GB) with 8 vCPUs (video decoding is CPU-heavy). Training is
 # single-GPU, so multi-GPU sizes (g6e.12xlarge and up) would leave cards idle. Needs a
@@ -16,14 +16,14 @@ max_runtime_seconds: 43200
 # Managed spot training is cheaper and resumes from the S3 checkpoints after interruption
 # (the job name doubles as the stable W&B run id).
 spot:
-  enabled: true
+  enabled: false   # on-demand for the probe; set true (and check spot quota) for long runs
   max_wait_seconds: 86400
 
 s3:
-  bucket: null
+  bucket: matt-open-badger-817210751739
   prefix: open-badger
   # Dataset directory uploaded with `scripts/cloud_jobs.py stage-data`.
-  dataset_uri: null
+  dataset_uri: s3://matt-open-badger-817210751739/open-badger/datasets/droid-box/
 
 training:
   config: configs/training/train_value_critic.yaml

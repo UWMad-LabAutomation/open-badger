@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from open_badger.launch.sagemaker import (
+    ENTRYPOINT_SCRIPT,
     build_environment,
     build_training_job_request,
     make_job_name,
@@ -62,29 +63,40 @@ def test_request_maps_the_job_onto_sagemaker_paths():
         "dataset": "s3://my-bucket/datasets/d",
         "code": f"s3://my-bucket/ob/jobs/{JOB}/code/code.tar.gz",
     }
-    assert request["AlgorithmSpecification"]["ContainerEntrypoint"] == ["bash", "-c"]
+    assert request["AlgorithmSpecification"]["ContainerEntrypoint"] == [
+        "bash", "-c", ENTRYPOINT_SCRIPT, "train",
+    ]
     assert request["Environment"] == {"A": "b"}
 
 
 def test_entrypoint_unpacks_code_then_trains_with_cloud_paths_and_wandb_identity():
     request = build_training_job_request(make_config(), job_name=JOB, extra_args=["--batch-size", "8"])
+    spec = request["AlgorithmSpecification"]
 
-    script = request["AlgorithmSpecification"]["ContainerArguments"][0]
+    script, args = spec["ContainerEntrypoint"][2], spec["ContainerArguments"]
 
     assert script.startswith("set -euo pipefail")
     assert "tar -xzf /opt/ml/input/data/code/code.tar.gz -C /workspace/open-badger" in script
-    train = script.splitlines()[-1]
-    for fragment in (
-        "exec python3 scripts/train.py",
-        "--config configs/training/train_value_critic.yaml",
-        "--data-root /opt/ml/input/data/dataset",
-        "--checkpoint-dir /opt/ml/checkpoints",
-        "--resume-from auto",
-        f"--wandb --wandb-run-id {JOB} --wandb-project proj --wandb-group grp",
-        "--max-updates 5 --batch-size 8",
-    ):
-        assert fragment in train
-    assert train.index("--max-updates 5") < train.index("--batch-size 8")
+    assert script.endswith('exec python3 scripts/train.py "$@"')
+    # Every training argument is its own element, in order, with no shell quoting involved.
+    assert args[:2] == ["--config", "configs/training/train_value_critic.yaml"]
+    assert ["--data-root", "/opt/ml/input/data/dataset"] == args[args.index("--data-root"):][:2]
+    assert ["--checkpoint-dir", "/opt/ml/checkpoints"] == args[args.index("--checkpoint-dir"):][:2]
+    assert ["--resume-from", "auto"] == args[args.index("--resume-from"):][:2]
+    assert ["--wandb-run-id", JOB] == args[args.index("--wandb-run-id"):][:2]
+    assert args[-4:] == ["--max-updates", "5", "--batch-size", "8"]
+
+
+def test_every_container_argument_fits_sagemakers_length_limits():
+    request = build_training_job_request(make_config(), job_name=JOB, extra_args=["--batch-size", "8"])
+    spec = request["AlgorithmSpecification"]
+
+    assert all(len(item) <= 256 for item in [*spec["ContainerEntrypoint"], *spec["ContainerArguments"]])
+    assert len(ENTRYPOINT_SCRIPT) <= 256
+    with pytest.raises(ValueError, match="256 characters"):
+        build_training_job_request(make_config(), job_name=JOB, extra_args=["x" * 300])
+    with pytest.raises(ValueError, match="512 characters"):
+        build_training_job_request(make_config(), job_name=JOB, environment={"BIG": "y" * 600})
 
 
 def test_on_demand_jobs_have_no_spot_settings():
@@ -97,7 +109,7 @@ def test_on_demand_jobs_have_no_spot_settings():
 def test_wandb_args_are_omitted_when_disabled():
     request = build_training_job_request(make_config(wandb={"enabled": False}), job_name=JOB)
 
-    assert "--wandb" not in request["AlgorithmSpecification"]["ContainerArguments"][0]
+    assert "--wandb" not in request["AlgorithmSpecification"]["ContainerArguments"]
 
 
 def test_environment_identifies_the_run_and_copies_secrets_from_the_host():
@@ -195,7 +207,9 @@ def test_sagemaker_dry_run_prints_a_redacted_request_and_makes_no_aws_calls(laun
     assert code == 0 and aws.created == []
     assert "topsecret" not in out and "<redacted>" in out
     assert json.loads(out[: out.index("\n\nCode archive")])["TrainingJobName"] == JOB
-    assert "--max-updates 9" in out and "Dry run" in out
+    printed = json.loads(out[: out.index("\n\nCode archive")])
+    assert printed["AlgorithmSpecification"]["ContainerArguments"][-2:] == ["--max-updates", "9"]
+    assert "Dry run" in out
 
 
 def test_sagemaker_submit_uploads_code_then_creates_the_job(launch_env):
@@ -257,11 +271,17 @@ def test_generated_train_command_is_accepted_by_train_py_and_is_valid_bash():
     parsed = _build_parser().parse_args(args)
     assert parsed.resume_from == "auto" and parsed.wandb is True and parsed.wandb_run_id == JOB
     assert str(parsed.data_root) == "/opt/ml/input/data/dataset" and parsed.batch_size == 8
-    script = build_training_job_request(make_config(), job_name=JOB)["AlgorithmSpecification"][
-        "ContainerArguments"
-    ][0]
-    assert subprocess.run(["bash", "-n"], input=script, text=True).returncode == 0
-    assert shlex.split(script.splitlines()[-1])[:3] == ["exec", "python3", "scripts/train.py"]
+    spec = build_training_job_request(
+        make_config(), job_name=JOB, extra_args=["--batch-size", "8"]
+    )["AlgorithmSpecification"]
+    assert spec["ContainerArguments"] == args
+    assert subprocess.run(["bash", "-n"], input=ENTRYPOINT_SCRIPT, text=True).returncode == 0
+    # `bash -c SCRIPT train ARGS` forwards each element as its own word.
+    echoed = subprocess.run(
+        ["bash", "-c", 'printf "<%s>" "$@"', "train", *spec["ContainerArguments"][:3]],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    assert echoed == "".join(f"<{a}>" for a in args[:3])
 
 
 def test_max_runtime_flag_caps_the_job_and_the_spot_wait(launch_env, capsys):
@@ -274,3 +294,23 @@ def test_max_runtime_flag_caps_the_job_and_the_spot_wait(launch_env, capsys):
     assert code == 0
     # The spot wait is never below the runtime cap (7200 s configured, so it stays).
     assert request["StoppingCondition"] == {"MaxRuntimeInSeconds": 900, "MaxWaitTimeInSeconds": 7200}
+
+
+def test_git_sha_reports_commit_and_dirty_state(tmp_path):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=tmp_path, check=True, capture_output=True,
+        )
+
+    assert cloud_jobs.git_sha(tmp_path) is None            # not a repository
+    git("init")
+    (tmp_path / "f.txt").write_text("a")
+    git("add", ".")
+    git("commit", "-m", "init")
+    sha = cloud_jobs.git_sha(tmp_path)
+    assert sha and not sha.endswith("-dirty")
+    (tmp_path / "f.txt").write_text("b")
+    assert cloud_jobs.git_sha(tmp_path) == f"{sha}-dirty"
