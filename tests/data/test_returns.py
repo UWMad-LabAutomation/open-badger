@@ -324,3 +324,106 @@ def test_explicit_validation_episodes_override_the_counts(tmp_path, synthetic_le
 def test_validation_cannot_consume_every_episode(tmp_path, synthetic_lerobot_root):
     with pytest.raises(ValueError, match="no training episodes"):
         prepare_with_validation(tmp_path, synthetic_lerobot_root, {"episodes": [0, 1, 2]})
+
+
+def write_records(path, records):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"episodes": {str(k): v for k, v in records.items()}}))
+
+
+def test_successful_episodes_end_at_their_terminal_frame(synthetic_data_config):
+    dataset = open_lerobot_dataset(synthetic_data_config(action_horizon=0))
+    labeled = ReturnLabeledDataset(dataset, OUTCOMES, VALUE_CONFIG, terminal_frames={0: 2, 1: None, 2: 1})
+
+    items = [labeled[i] for i in range(len(labeled))]
+    by_episode = {e: [x for x in items if x["episode_index"].item() == e] for e in (0, 1, 2)}
+
+    # Episode 0 succeeded at frame 2: three frames counting down to zero.
+    assert [x["frame_index"].item() for x in by_episode[0]] == [0, 1, 2]
+    assert [x["return"].item() for x in by_episode[0]] == [-2.0, -1.0, 0.0]
+    assert [x["return_class"].item() for x in by_episode[0]] == [
+        returns_to_classes(-t, labeled.config).item() for t in (2.0, 1.0, 0.0)
+    ]
+    # Failed episodes ignore terminal frames and keep every frame, with the failure penalty.
+    assert len(by_episode[2]) == SYNTHETIC_EPISODE_LENGTHS[2]
+    assert by_episode[1][0]["return"].item() == -(SYNTHETIC_EPISODE_LENGTHS[1] - 1) - 600.0
+    assert len(labeled) == 3 + SYNTHETIC_EPISODE_LENGTHS[1] + SYNTHETIC_EPISODE_LENGTHS[2]
+
+
+def test_terminal_truncation_keeps_labels_aligned_under_episode_selection(synthetic_data_config):
+    config = synthetic_data_config(action_horizon=0)
+    config["source"]["episodes"] = [2, 0]
+    labeled = ReturnLabeledDataset(
+        open_lerobot_dataset(config), OUTCOMES, VALUE_CONFIG, terminal_frames={0: 2}
+    )
+
+    seen = [(labeled[i]["episode_index"].item(), labeled[i]["frame_index"].item()) for i in range(len(labeled))]
+
+    assert seen == [(0, 0), (0, 1), (0, 2)] + [(2, f) for f in range(SYNTHETIC_EPISODE_LENGTHS[2])]
+
+
+def test_terminal_frame_must_lie_inside_the_episode(synthetic_data_config):
+    dataset = open_lerobot_dataset(synthetic_data_config(action_horizon=0))
+    with pytest.raises(ValueError, match="outside"):
+        ReturnLabeledDataset(dataset, OUTCOMES, VALUE_CONFIG, terminal_frames={0: SYNTHETIC_EPISODE_LENGTHS[0]})
+
+
+def test_max_episode_length_check_and_fallback_use_the_truncated_length(synthetic_data_config):
+    dataset = open_lerobot_dataset(synthetic_data_config(action_horizon=0))
+    outcomes = {0: True, 1: True, 2: True}
+    terminals = {0: 1, 1: 2, 2: 0}
+
+    resolved = ReturnLabeledDataset(dataset, outcomes, {**VALUE_CONFIG, "max_episode_length": None}, terminal_frames=terminals)
+
+    assert resolved.config.max_episode_length == 3
+
+
+def test_records_load_with_extra_fields(tmp_path):
+    from open_badger.data import load_episode_records
+
+    write_records(tmp_path / "o.json", {0: {"success": True, "first_success_frame": 4, "split": "valid"}})
+
+    assert load_episode_records(tmp_path / "o.json") == {
+        0: {"success": True, "first_success_frame": 4, "split": "valid"}
+    }
+
+
+def test_validation_split_comes_from_the_outcomes_file(tmp_path, synthetic_lerobot_root):
+    write_records(synthetic_lerobot_root / OUTCOMES_RELATIVE_PATH, {
+        0: {"success": True, "first_success_frame": 3, "split": "train"},
+        1: {"success": False, "split": "valid"},
+        2: {"success": False, "split": "valid"},
+    })
+    data = {
+        "source": {"backend": "local", "dataset_id": "test/synthetic", "root": str(synthetic_lerobot_root)},
+        "features": {"image_keys": []}, "sampling": {"action_horizon": 0},
+        "loader": {"batch_size": 2, "num_workers": 0}, "validation": {"split": "valid"},
+    }
+    (tmp_path / "data.yaml").write_text(json.dumps(data))
+    (tmp_path / "job.yaml").write_text(json.dumps({
+        "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml")},
+        "data": {"config": "unused.yaml"},
+    }))
+    args = train_script._build_parser().parse_args(
+        ["--config", str(tmp_path / "job.yaml"), "--data-config", str(tmp_path / "data.yaml")]
+    )
+
+    _, data_config, train_set, _, validation_sets = train_script._prepare_training_data(args)
+
+    assert data_config["validation"]["resolved_episodes"] == {"failure": [1, 2]}
+    assert set(validation_sets) == {"failure"}
+    assert len(train_set) == 4 and train_set[3]["return_class"].item() == 0
+
+
+def test_robocasa_data_config_composes_with_every_critic_job():
+    from open_badger.training.training import load_training_config
+
+    for job in ("train_value_critic", "train_dinov2_critic", "train_vjepa2_critic"):
+        model_config, data_config = load_training_config(
+            REPO_ROOT / f"configs/training/{job}.yaml",
+            data_config_path=REPO_ROOT / "configs/data/robocasa_value_critic.yaml",
+        )
+        assert data_config["source"]["root"] == "datasets/robocasa-atomic"
+        assert data_config["validation"]["split"] == "valid"
+        assert len(data_config["features"]["image_keys"]) == 3
+        assert model_config["value"]["max_episode_length"] >= 1050

@@ -120,6 +120,38 @@ def load_episode_outcomes(path: str | Path) -> dict[int, bool]:
     return outcomes
 
 
+def load_episode_records(path: str | Path) -> dict[int, dict[str, Any]]:
+    """Every episode's entry in the outcomes file (``success`` plus any extra fields)."""
+    load_episode_outcomes(path)
+    episodes = json.loads(Path(path).read_text(encoding="utf-8"))["episodes"]
+    return {int(key): dict(entry) for key, entry in episodes.items()}
+
+
+def effective_episode_lengths(
+    spans: Mapping[int, tuple[int, int]],
+    outcomes: Mapping[int, bool],
+    terminal_frames: Mapping[int, int | None] | None = None,
+) -> dict[int, int]:
+    """Frames of each episode that receive labels.
+
+    A successful episode with a terminal frame ends there: frames after the task is done have no
+    defined return. Failed episodes, and successes without a terminal frame, keep every frame.
+    """
+    terminals = terminal_frames or {}
+    lengths = {}
+    for episode, (_, length) in spans.items():
+        last = terminals.get(episode)
+        if last is not None and outcomes.get(episode, False):
+            if not 0 <= last < length:
+                raise ValueError(
+                    f"Episode {episode}: terminal frame {last} is outside its {length} frames."
+                )
+            lengths[episode] = int(last) + 1
+        else:
+            lengths[episode] = length
+    return lengths
+
+
 def selected_episode_lengths(dataset: Any) -> dict[int, tuple[int, int]]:
     """Map each selected episode to ``(dataset_from_index, length)`` using LeRobot metadata."""
     meta = dataset.meta
@@ -171,8 +203,11 @@ class ReturnLabeledDataset(Dataset):
 
     Labels are looked up by each frame's absolute ``index`` column, so they stay
     aligned under episode selection, shuffling and DataLoader worker sharding.
-    Retrieval itself is untouched: items are exactly the wrapped dataset's items
-    plus ``success``, ``return`` and ``return_class``.
+    Items are exactly the wrapped dataset's items plus ``success``, ``return`` and
+    ``return_class``.
+
+    ``terminal_frames`` maps an episode to the frame where it succeeded. A successful episode
+    ends there, and its later frames are left out of the dataset.
     """
 
     def __init__(
@@ -182,6 +217,7 @@ class ReturnLabeledDataset(Dataset):
         value_config: Mapping[str, Any],
         *,
         config: ReturnConfig | None = None,
+        terminal_frames: Mapping[int, int | None] | None = None,
     ) -> None:
         self.dataset = dataset
         self.meta = dataset.meta
@@ -189,11 +225,12 @@ class ReturnLabeledDataset(Dataset):
         missing = sorted(set(spans) - set(outcomes))
         if missing:
             raise ValueError(f"No success/failure outcome for selected episodes: {missing}.")
+        labeled = effective_episode_lengths(spans, outcomes, terminal_frames)
         # Train and validation wrappers must share one resolved config (same bin grid).
         self.config = config or ReturnConfig.from_mapping(
-            value_config, longest_episode=max(length for _, length in spans.values())
+            value_config, longest_episode=max(labeled.values())
         )
-        too_long = {e: n for e, (_, n) in spans.items() if n > self.config.max_episode_length}
+        too_long = {e: n for e, n in labeled.items() if n > self.config.max_episode_length}
         if too_long:
             raise ValueError(
                 f"Episodes {too_long} are longer than value.max_episode_length="
@@ -203,21 +240,30 @@ class ReturnLabeledDataset(Dataset):
         total = int(self.meta.total_frames)
         self._success = torch.zeros(total, dtype=torch.bool)
         self._returns = torch.full((total,), math.nan, dtype=torch.float32)
-        for episode, (start, length) in spans.items():
-            self._success[start : start + length] = outcomes[episode]
-            self._returns[start : start + length] = episode_returns(
-                length, outcomes[episode], self.config
+        positions: list[int] = []
+        offset = 0
+        # The wrapped dataset lists the selected episodes' frames in order of absolute index.
+        for episode, (start, length) in sorted(spans.items(), key=lambda item: item[1][0]):
+            count = labeled[episode]
+            self._success[start : start + count] = outcomes[episode]
+            self._returns[start : start + count] = episode_returns(
+                count, outcomes[episode], self.config
             )
+            positions.extend(range(offset, offset + count))
+            offset += length
+        self._positions = torch.tensor(positions, dtype=torch.long)
         self._classes = torch.full((total,), -1, dtype=torch.long)
-        labeled = ~torch.isnan(self._returns)
-        self._classes[labeled] = returns_to_classes(self._returns[labeled], self.config)
+        labeled_frames = ~torch.isnan(self._returns)
+        self._classes[labeled_frames] = returns_to_classes(self._returns[labeled_frames], self.config)
 
     def __len__(self) -> int:
-        return len(self.dataset)
+        return len(self._positions)
 
     def __getitem__(self, idx: int) -> dict[str, Any]:
-        item = self.dataset[idx]
+        item = self.dataset[int(self._positions[idx])]
         frame = int(item["index"])
+        if self._classes[frame] < 0:
+            raise RuntimeError(f"Frame {frame} has no return label; dataset order is misaligned.")
         item["success"] = self._success[frame]
         item["return"] = self._returns[frame]
         item["return_class"] = self._classes[frame]

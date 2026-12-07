@@ -42,8 +42,12 @@ def load_training_config(
     config_path: str | Path,
     *,
     strategy: str | None = None,
+    data_config_path: str | Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Load and compose the job, model, and data YAML configurations."""
+    """Load and compose the job, model, and data YAML configurations.
+
+    ``data_config_path`` replaces the data YAML the job config names.
+    """
     job_path = Path(config_path).expanduser().resolve()
     job_config = _read_yaml_mapping(job_path)
     model_section = job_config.get("model")
@@ -54,7 +58,11 @@ def load_training_config(
         raise ValueError("Training config must define data.config.")
 
     model_path = (job_path.parent / str(model_section["config"])).resolve()
-    data_path = (job_path.parent / str(data_section["config"])).resolve()
+    data_path = (
+        Path(data_config_path).expanduser().resolve()
+        if data_config_path
+        else (job_path.parent / str(data_section["config"])).resolve()
+    )
     model_config = _read_yaml_mapping(model_path)
     data_config = _read_yaml_mapping(data_path)
 

@@ -1,0 +1,36 @@
+# Data settings for the value critic on the merged RoboCasa atomic tasks (scripts/convert_robocasa.py):
+# native LeRobotDataset frames labeled with per-frame returns from the episode outcomes file.
+
+source:
+  backend: local
+  dataset_id: local
+  revision: null
+  root: datasets/robocasa-atomic
+  episodes: null
+  outcomes_path: null
+  video_backend: null
+  download_videos: true
+
+# Held out: the episodes the dataset marks as `valid` in the outcomes file.
+validation:
+  split: valid
+  frame_stride: 5
+
+features:
+  image_keys:
+    - observation.images.robot0_agentview_left
+    - observation.images.robot0_agentview_right
+    - observation.images.robot0_eye_in_hand
+
+sampling:
+  action_horizon: 10
+  observation_history_steps: 1
+  tolerance_s: 1.0e-4
+
+loader:
+  batch_size: 32
+  num_workers: 4
+  shuffle: true
+  pin_memory: true
+  persistent_workers: true
+  drop_last: false

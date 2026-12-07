@@ -17,7 +17,8 @@ from open_badger.data import (
     DatasetMetadata,
     ReturnConfig,
     ReturnLabeledDataset,
-    load_episode_outcomes,
+    effective_episode_lengths,
+    load_episode_records,
     open_lerobot_dataset,
     selected_episode_lengths,
     split_validation_episodes,
@@ -110,6 +111,11 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path(__file__).resolve().parents[1] / "configs/training/train.yaml",
         help="High-level training YAML config.",
+    )
+    parser.add_argument(
+        "--data-config",
+        type=Path,
+        help="Data YAML to use instead of the one the training config names.",
     )
     parser.add_argument("--dataset-id", help="Override data.source.dataset_id.")
     parser.add_argument(
@@ -244,7 +250,9 @@ def _apply_gradient_checkpointing_override(
 def _prepare_training_data(
     args: argparse.Namespace,
 ) -> tuple[dict[str, Any], dict[str, Any], Dataset, DatasetMetadata, dict[str, Dataset]]:
-    model_config, data_config = load_training_config(args.config, strategy=args.strategy)
+    model_config, data_config = load_training_config(
+        args.config, strategy=args.strategy, data_config_path=args.data_config
+    )
     _apply_gradient_checkpointing_override(model_config, args.gradient_checkpointing)
     model_training = model_config.get("training", {}) or {}
     seed = model_training.get("seed")
@@ -279,23 +287,31 @@ def _prepare_training_data(
     if len(full) == 0:
         raise ValueError("The selected dataset episodes contain no frames.")
     value_config = model_config.get("value")
-    outcomes = return_config = None
+    outcomes = return_config = records = terminal_frames = None
     if value_config:
         # Value critics train on per-frame return classes derived from episode outcomes.
         outcomes_path = source.get("outcomes_path") or Path(full.root) / OUTCOMES_RELATIVE_PATH
-        outcomes = load_episode_outcomes(outcomes_path)
-        lengths = selected_episode_lengths(full)
+        records = load_episode_records(outcomes_path)
+        outcomes = {episode: bool(record["success"]) for episode, record in records.items()}
+        terminal_frames = {
+            episode: record.get("first_success_frame") for episode, record in records.items()
+        }
+        labeled = effective_episode_lengths(
+            selected_episode_lengths(full), outcomes, terminal_frames
+        )
         # Resolved once from every candidate episode so train and validation share a bin grid.
         return_config = ReturnConfig.from_mapping(
-            value_config, longest_episode=max(n for _, n in lengths.values())
+            value_config, longest_episode=max(labeled.values())
         )
     candidates = sorted(full.episodes if full.episodes is not None else range(full.meta.total_episodes))
-    validation_episodes = _split_validation(data_config, candidates, outcomes)
+    validation_episodes = _split_validation(data_config, candidates, outcomes, records)
 
     def wrap(dataset: Any) -> Dataset:
         if not value_config:
             return dataset
-        return ReturnLabeledDataset(dataset, outcomes, value_config, config=return_config)
+        return ReturnLabeledDataset(
+            dataset, outcomes, value_config, config=return_config, terminal_frames=terminal_frames
+        )
 
     train_raw = full
     validation_sets: dict[str, Dataset] = {}
@@ -320,14 +336,23 @@ def _split_validation(
     data_config: Mapping[str, Any],
     candidates: list[int],
     outcomes: Mapping[int, bool] | None,
+    records: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> dict[str, list[int]]:
     """Resolve held-out validation episodes into named groups (empty when disabled).
 
-    ``validation.episodes`` lists them explicitly; otherwise ``num_success`` and
+    ``validation.episodes`` lists them explicitly, and ``validation.split`` selects the episodes
+    whose outcomes record has that ``split`` value; otherwise ``num_success`` and
     ``num_failure`` are drawn with ``seed``, stratified by episode outcome.
     """
     validation = data_config.get("validation") or {}
     explicit = validation.get("episodes")
+    split_name = validation.get("split")
+    if split_name and not explicit:
+        if records is None:
+            raise ValueError("validation.split needs episode outcomes with a split field.")
+        explicit = [e for e in candidates if records.get(e, {}).get("split") == split_name]
+        if not explicit:
+            raise ValueError(f"No episodes have split {split_name!r} in the outcomes file.")
     num_success = int(validation.get("num_success", 0))
     num_failure = int(validation.get("num_failure", 0))
     if explicit:
