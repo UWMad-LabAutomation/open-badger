@@ -649,3 +649,25 @@ def test_resumed_runs_scale_the_original_rate_not_the_scheduled_one():
 
     assert saved["param_groups"][0]["initial_lr"] == 0.1 and saved["param_groups"][0]["lr"] == 0.05
     assert seen == [pytest.approx(0.1 / 3)]                 # 0.1 * schedule(3), not 0.05 * schedule(3)
+
+
+def test_train_averages_each_metric_over_the_microbatches_that_report_it():
+    class OccasionalMetricModel(ToyModel):
+        def training_step(self, batch):
+            result = super().training_step(batch)
+            if batch["input"].item() == 2.0:
+                result["metrics"]["occasional"] = 6.0
+            return result
+
+    result = train(
+        OccasionalMetricModel(),
+        [
+            {"input": torch.tensor([1.0]), "target": torch.tensor([1.0])},
+            {"input": torch.tensor([2.0]), "target": torch.tensor([2.0])},
+        ],
+        torch.optim.SGD([torch.nn.Parameter(torch.tensor(0.0))], lr=0.0),
+        max_steps=1,
+        gradient_accumulation_steps=2,
+    )
+
+    assert result.metrics["occasional"] == 6.0

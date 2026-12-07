@@ -302,7 +302,8 @@ def train(
     for step in range(start_step + 1, max_steps + 1):
         step_started = perf_counter()
         accumulated_loss = 0.0
-        accumulated_metrics: dict[str, float] = {}
+        metric_sums: dict[str, float] = {}
+        metric_counts: dict[str, int] = {}
         data_wait = 0.0
         for _ in range(gradient_accumulation_steps):
             wait_started = perf_counter()
@@ -327,10 +328,10 @@ def train(
                     if torch.is_tensor(value):
                         value = value.detach().item()
                     if isinstance(value, (int, float)):
-                        accumulated_metrics[str(name)] = (
-                            accumulated_metrics.get(str(name), 0.0)
-                            + float(value) / gradient_accumulation_steps
-                        )
+                        metric_sums[str(name)] = metric_sums.get(str(name), 0.0) + float(value)
+                        metric_counts[str(name)] = metric_counts.get(str(name), 0) + 1
+        # Averaged over the microbatches that reported each metric (some report only occasionally).
+        accumulated_metrics = {name: total / metric_counts[name] for name, total in metric_sums.items()}
 
         if max_grad_norm is not None:
             nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)

@@ -7,6 +7,7 @@ from .registry import (
     VJEPA21ValueCritic,
     ValueCritic,
 )
+from .predictive_critic import VJEPAPredictiveQCritic
 
 __all__ = [
     "DINOv2ValueCritic",
@@ -15,5 +16,6 @@ __all__ = [
     "MolmoAct2",
     "RECAPValueCritic",
     "VJEPA21ValueCritic",
+    "VJEPAPredictiveQCritic",
     "ValueCritic",
 ]
