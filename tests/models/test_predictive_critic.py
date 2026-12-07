@@ -137,7 +137,10 @@ def test_gradient_diagnostics_report_on_schedule_without_touching_grad(critic):
     assert all(p.grad is None for p in model.parameters())
     metrics = second["metrics"]
     assert -1.0 <= metrics["grad_qp_cosine"] <= 1.0
-    assert {"grad_qp_dot", "grad_weighted_pred_to_q_ratio", "grad_qp_cosine_block1"} <= set(metrics)
+    for block in (0, 1):
+        assert {f"grad_qp_dot_block{block}", f"grad_qp_cosine_block{block}",
+                f"grad_weighted_pred_to_q_ratio_block{block}"} <= set(metrics)
+    assert metrics["grad_qp_dot"] == pytest.approx(metrics["grad_qp_dot_block0"] + metrics["grad_qp_dot_block1"], rel=1e-4)
 
 
 def test_state_and_action_normalization_uses_the_split_statistics(critic):

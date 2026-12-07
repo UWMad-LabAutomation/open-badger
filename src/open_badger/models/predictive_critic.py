@@ -289,7 +289,11 @@ class VJEPAPredictiveQCritic(ValueCritic):
         offset = 0
         for index, block in enumerate(per_block):
             b_dot, b_q, b_p = stats(pairs[offset : offset + len(block)]).tolist()
+            metrics[f"grad_qp_dot_block{index}"] = b_dot
             metrics[f"grad_qp_cosine_block{index}"] = b_dot / (b_q**0.5 * b_p**0.5 + eps)
+            metrics[f"grad_weighted_pred_to_q_ratio_block{index}"] = (
+                self.loss_weight * b_p**0.5 / (b_q**0.5 + eps)
+            )
             offset += len(block)
         return metrics
 
