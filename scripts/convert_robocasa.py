@@ -15,15 +15,98 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH
 
-OUTCOME_FIELDS = ("source", "policy", "layout_id", "style_id", "length")
+OUTCOME_FIELDS = (
+    "source", "policy", "layout_id", "style_id", "length", "split", "original_episode_index",
+)
+
+
+def read_episodes(task_root: Path) -> list[dict[str, Any]]:
+    lines = (task_root / "meta" / "episodes.jsonl").read_text().splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def is_contiguous(task_root: Path) -> bool:
+    indices = [int(e["episode_index"]) for e in read_episodes(task_root)]
+    return indices == list(range(len(indices)))
+
+
+def renumbered_stats(stats: dict[str, Any], episode: int, start: int, length: int) -> dict[str, Any]:
+    def entry(low: float, high: float, mean: float, std: float) -> dict[str, list[float]]:
+        return {"min": [low], "max": [high], "mean": [mean], "std": [std], "count": [length]}
+
+    updated = dict(stats)
+    updated["episode_index"] = entry(episode, episode, episode, 0.0)
+    updated["index"] = entry(start, start + length - 1, start + (length - 1) / 2,
+                             math.sqrt((length**2 - 1) / 12))
+    return updated
+
+
+def make_contiguous_copy(src: Path, dst: Path) -> Path:
+    """Copy a v2.1 task with episodes (and the global frame index) renumbered without gaps.
+
+    Videos are hard-linked when possible. Episodes keep their order, and each record in the copy
+    carries ``original_episode_index``.
+    """
+    info = json.loads((src / "meta" / "info.json").read_text())
+    chunk_size = int(info.get("chunks_size", 1000))
+    video_keys = [k for k, f in info["features"].items() if f.get("dtype") == "video"]
+    episodes = sorted(read_episodes(src), key=lambda e: int(e["episode_index"]))
+    stats_by_episode = {
+        int(r["episode_index"]): r
+        for r in map(json.loads, (src / "meta" / "episodes_stats.jsonl").read_text().splitlines())
+    }
+    partial = dst.with_name(dst.name + ".partial")
+    if partial.exists():
+        shutil.rmtree(partial)
+    (partial / "meta").mkdir(parents=True)
+    for name in os.listdir(src / "meta"):
+        if name not in ("episodes.jsonl", "episodes_stats.jsonl"):
+            shutil.copy2(src / "meta" / name, partial / "meta" / name)
+
+    start, new_episodes, new_stats = 0, [], []
+    for new, episode in enumerate(episodes):
+        old = int(episode["episode_index"])
+        old_chunk, new_chunk = old // chunk_size, new // chunk_size
+        old_file = src / "data" / f"chunk-{old_chunk:03d}" / f"episode_{old:06d}.parquet"
+        table = pq.read_table(old_file)
+        length = table.num_rows
+        for column, values in (("episode_index", [new] * length), ("index", range(start, start + length))):
+            table = table.set_column(
+                table.schema.get_field_index(column), column, pa.array(values, pa.int64())
+            )
+        out = partial / "data" / f"chunk-{new_chunk:03d}" / f"episode_{new:06d}.parquet"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(table, out)
+        for key in video_keys:
+            source = src / "videos" / f"chunk-{old_chunk:03d}" / key / f"episode_{old:06d}.mp4"
+            target = partial / "videos" / f"chunk-{new_chunk:03d}" / key / f"episode_{new:06d}.mp4"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(source, target)
+            except OSError:
+                shutil.copy2(source, target)
+        new_episodes.append({**episode, "episode_index": new, "original_episode_index": old})
+        record = stats_by_episode[old]
+        new_stats.append({**record, "episode_index": new,
+                          "stats": renumbered_stats(record["stats"], new, start, length)})
+        start += length
+
+    (partial / "meta" / "episodes.jsonl").write_text("\n".join(map(json.dumps, new_episodes)) + "\n")
+    (partial / "meta" / "episodes_stats.jsonl").write_text("\n".join(map(json.dumps, new_stats)) + "\n")
+    partial.rename(dst)
+    return dst
 
 
 def first_success_frame(parquet_path: Path) -> int | None:
@@ -41,7 +124,7 @@ def build_episode_outcomes(task_root: Path) -> dict[int, dict[str, Any]]:
     for line in (task_root / "meta" / "episodes.jsonl").read_text().splitlines():
         episode = json.loads(line)
         index = int(episode["episode_index"])
-        data_file = task_root / "data" / "chunk-000" / f"episode_{index:06d}.parquet"
+        data_file = next((task_root / "data").glob(f"chunk-*/episode_{index:06d}.parquet"))
         first = first_success_frame(data_file)
         if (first is not None) != bool(episode["is_success"]):
             raise ValueError(
@@ -81,20 +164,135 @@ def codebase_version(root: Path) -> str:
     return json.loads((root / "meta" / "info.json").read_text())["codebase_version"]
 
 
-def convert_task(task: str, lerobot_root: Path) -> dict[int, dict[str, Any]]:
-    """Convert one task in place to v3.0 and return its outcomes (written into the new meta)."""
+def convert_task(task: str, lerobot_root: Path) -> tuple[dict[int, dict[str, Any]], Path]:
+    """Convert one task in place to v3.0: its outcomes (written into the new meta) and final root."""
     from lerobot.scripts.convert_dataset_v21_to_v30 import convert_dataset
 
-    outcomes_path = lerobot_root / OUTCOMES_RELATIVE_PATH
-    if codebase_version(lerobot_root) == "v3.0":
+    root = lerobot_root
+    if codebase_version(root) == "v2.1" and not is_contiguous(root):
+        root = lerobot_root.with_name(lerobot_root.name + "_contiguous")
+        if not root.exists():
+            print(f"{task}: renumbering episodes into {root.name}")
+            make_contiguous_copy(lerobot_root, root)
+    outcomes_path = root / OUTCOMES_RELATIVE_PATH
+    if codebase_version(root) == "v3.0":
+        original = root.with_name(root.name + "_old")
+        if original.is_dir():
+            outcomes = build_episode_outcomes(original)
+            write_outcomes(root, outcomes)
+            return outcomes, root
         if not outcomes_path.is_file():
             raise FileNotFoundError(f"{task} is already v3.0 but has no {outcomes_path}.")
         raw = json.loads(outcomes_path.read_text())["episodes"]
-        return {int(k): v for k, v in raw.items()}
-    outcomes = build_episode_outcomes(lerobot_root)
-    convert_dataset(repo_id=f"robocasa/{task}", root=lerobot_root, push_to_hub=False)
-    write_outcomes(lerobot_root, outcomes)
-    return outcomes
+        return {int(k): v for k, v in raw.items()}, root
+    outcomes = build_episode_outcomes(root)
+    convert_dataset(repo_id=f"robocasa/{task}", root=root, push_to_hub=False)
+    write_outcomes(root, outcomes)
+    return outcomes, root
+
+
+def source_video(source_dir: Path, camera: str, index: int) -> Path:
+    return source_dir / "videos" / f"chunk-{index // 1000:03d}" / camera / f"episode_{index:06d}.mp4"
+
+
+def split_videos(
+    root: Path, outcomes: dict[int, dict[str, Any]], source_dirs: dict[str, Path]
+) -> None:
+    """Give every episode its own video file, linked from the source video.
+
+    LeRobot's merge joins videos by container duration. These rollout videos run one frame longer
+    than their episodes and report a duration one frame longer still, so the merged files have a
+    gap after every rollout and frame lookups drift out of sync. One file per episode, with
+    offsets of zero, keeps each source timeline untouched.
+    """
+    info = json.loads((root / "meta" / "info.json").read_text())
+    fps = float(info["fps"])
+    chunk_size = int(info.get("chunks_size", 1000))
+    cameras = [key for key, feature in info["features"].items() if feature["dtype"] == "video"]
+    shutil.rmtree(root / "videos")
+    for episode, record in outcomes.items():
+        for camera in cameras:
+            target = root / info["video_path"].format(
+                video_key=camera, chunk_index=episode // chunk_size, file_index=episode % chunk_size
+            )
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = source_video(
+                source_dirs[record["task"]], camera, int(record["source_episode_index"])
+            )
+            try:
+                os.link(source, target)
+            except OSError:
+                shutil.copy2(source, target)
+    for path in sorted((root / "meta" / "episodes").glob("chunk-*/file-*.parquet")):
+        table = pq.read_table(path)
+        episodes = [int(e) for e in table.column("episode_index").to_pylist()]
+        lengths = [outcomes[e]["length"] for e in episodes]
+        for camera in cameras:
+            columns = {
+                f"videos/{camera}/chunk_index": [e // chunk_size for e in episodes],
+                f"videos/{camera}/file_index": [e % chunk_size for e in episodes],
+                f"videos/{camera}/from_timestamp": [0.0] * len(episodes),
+                f"videos/{camera}/to_timestamp": [length / fps for length in lengths],
+            }
+            for column, values in columns.items():
+                table = table.set_column(
+                    table.schema.get_field_index(column), column,
+                    pa.array(values, table.schema.field(column).type),
+                )
+        pq.write_table(table, path)
+
+
+def check_alignment(
+    root: Path,
+    outcomes: dict[int, dict[str, Any]],
+    source_dirs: dict[str, Path],
+    per_task: int = 6,
+) -> int:
+    """Compare merged-video frames with the source videos for episodes spread across each task."""
+    import torch
+    from torchcodec.decoders import VideoDecoder
+
+    info = json.loads((root / "meta" / "info.json").read_text())
+    fps = float(info["fps"])
+    cameras = [key for key, feature in info["features"].items() if feature["dtype"] == "video"]
+    offsets = {}
+    for path in sorted((root / "meta" / "episodes").glob("chunk-*/file-*.parquet")):
+        table = pq.read_table(path).to_pydict()
+        for row, episode in enumerate(table["episode_index"]):
+            offsets[int(episode)] = {
+                camera: (int(table[f"videos/{camera}/chunk_index"][row]),
+                         int(table[f"videos/{camera}/file_index"][row]),
+                         float(table[f"videos/{camera}/from_timestamp"][row]))
+                for camera in cameras
+            }
+    by_task: dict[str, list[int]] = {}
+    for episode, record in sorted(outcomes.items()):
+        by_task.setdefault(record["task"], []).append(episode)
+    decoders: dict[Path, Any] = {}
+    checked = 0
+    for task, episodes in by_task.items():
+        step = max(1, len(episodes) // per_task)
+        for episode in episodes[::step] + [episodes[-1]]:
+            record = outcomes[episode]
+            for camera in cameras:
+                chunk, file_index, begin = offsets[episode][camera]
+                merged = root / info["video_path"].format(video_key=camera, chunk_index=chunk, file_index=file_index)
+                decoder = decoders.setdefault(merged, VideoDecoder(str(merged)))
+                source = VideoDecoder(str(source_video(
+                    source_dirs[task], camera, int(record["source_episode_index"]))))
+                start = round(begin * fps)
+                last = min(int(record["length"]), source.metadata.num_frames) - 1
+                for frame in (0, last):
+                    got = decoder.get_frames_at([start + frame]).data.float()
+                    want = source.get_frames_at([frame]).data.float()
+                    error = float((got - want).abs().mean())
+                    if error > 1.0:
+                        raise SystemExit(
+                            f"alignment failed: {task} episode {episode} {camera} frame {frame} "
+                            f"differs from the source video (error {error:.2f})."
+                        )
+                checked += 1
+    return checked
 
 
 def verify(root: Path, outcomes: dict[int, dict[str, Any]], expected_frames: int) -> None:
@@ -148,8 +346,9 @@ def main(argv: list[str] | None = None) -> int:
     for task in tasks:
         root = args.source / task / "lerobot"
         print(f"converting {task}")
-        per_task.append((task, convert_task(task, root)))
-        roots.append(root)
+        outcomes, converted = convert_task(task, root)
+        per_task.append((task, outcomes))
+        roots.append(converted)
 
     from lerobot.datasets import aggregate_datasets
 
@@ -161,6 +360,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     outcomes = merge_outcomes(per_task)
     write_outcomes(args.output, outcomes)
+    source_dirs = {task: root.with_name(root.name + "_old") for task, root in zip(tasks, roots, strict=True)}
+    missing = [str(path) for path in source_dirs.values() if not path.is_dir()]
+    if missing:
+        raise SystemExit(f"Original v2.1 videos are needed to rebuild the video files; missing: {missing}")
+    split_videos(args.output, outcomes, source_dirs)
+    print(f"aligned {check_alignment(args.output, outcomes, source_dirs)} episode videos with their sources")
     verify(args.output, outcomes, sum(r["length"] for r in outcomes.values()))
     return 0
 
