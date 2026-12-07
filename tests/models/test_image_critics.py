@@ -373,3 +373,67 @@ def test_parameter_audit_reports_a_frozen_encoder_without_problems():
         assert summary["violations"] == [] and optimizer["problems"] == []
         assert bool(summary["categories"]["vision"]["trainable"]) is encoder_trains
         assert summary["categories"]["value_head"]["trainable"] == 2 * 4 * NUM_BINS + NUM_BINS
+
+
+def mlp_config(strategy="head_only", hidden=6, dtype="float32"):
+    settings = config(strategy)
+    settings["value"] = {**settings["value"], "head_hidden_dim": hidden}
+    settings["runtime"] = {"device": "cpu", "dtype": dtype}
+    return settings
+
+
+def test_hidden_dim_builds_linear_gelu_linear_head_ending_in_the_bins():
+    model = TinyCritic(mlp_config(hidden=6))
+
+    first, activation, last = model.value_head
+    outputs = model(model.preprocess_batch(batch()))
+
+    assert (first.in_features, first.out_features) == (len(KEYS) * TinyEncoder.embed_dim, 6)
+    assert isinstance(activation, torch.nn.GELU)
+    assert (last.in_features, last.out_features) == (6, NUM_BINS)
+    assert outputs["logits"].shape == (3, NUM_BINS)
+    assert torch.allclose(outputs["probabilities"].sum(-1), torch.ones(3), atol=1e-5)
+
+
+def test_mlp_head_stays_fp32_while_the_encoder_follows_the_runtime_dtype():
+    model = TinyCritic(mlp_config(dtype="bfloat16"))
+
+    assert {p.dtype for p in model.value_head.parameters()} == {torch.float32}
+    assert model.encoder.proj.weight.dtype == torch.bfloat16
+    assert model(model.preprocess_batch(batch()))["logits"].dtype == torch.float32
+
+
+def test_every_mlp_layer_trains_under_the_head_group_and_is_the_only_head_only_artifact():
+    model = TinyCritic(mlp_config("head_only"))
+
+    groups = model.optimizer_parameter_groups()
+    model.training_step(batch())["loss"].backward()
+    name, tensors = model.training_checkpoint_artifact()
+
+    assert len(groups) == 1 and groups[0]["lr"] == 1.0e-3 and len(groups[0]["params"]) == 4
+    assert all(layer.weight.grad is not None for layer in (model.value_head[0], model.value_head[2]))
+    assert name == "value_head.safetensors"
+    assert set(tensors) == {f"value_head.{i}.{kind}" for i in (0, 2) for kind in ("weight", "bias")}
+
+
+def test_a_linear_head_checkpoint_does_not_load_into_an_mlp_head():
+    linear = TinyCritic(config("head_only"))
+    mlp = TinyCritic(mlp_config("head_only"))
+    name, tensors = linear.training_checkpoint_artifact()
+
+    with pytest.raises(ValueError, match="do not match"):
+        mlp.load_training_checkpoint_artifact(name, tensors)
+
+
+@pytest.mark.parametrize("hidden", [0, -4])
+def test_hidden_dim_must_be_positive(hidden):
+    with pytest.raises(ValueError, match="head_hidden_dim"):
+        TinyCritic(mlp_config(hidden=hidden))
+
+
+def test_shipped_critic_configs_use_a_512_wide_hidden_head():
+    import yaml
+
+    for name in ("qwen3.5-2b", "dinov2-small", "vjepa2.1-vitb"):
+        loaded = yaml.safe_load((REPO / "configs" / "models" / "vla" / f"{name}.yaml").read_text())
+        assert loaded["value"]["head_hidden_dim"] == 512

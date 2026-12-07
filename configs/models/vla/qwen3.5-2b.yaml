@@ -50,6 +50,8 @@ value:
   # Longest possible episode in frames (40 s at 30 Hz). Null uses the longest selected
   # episode instead, which changes the bin grid when the episode selection changes.
   max_episode_length: 1200
+  # Critic head: Linear(in, head_hidden_dim) -> GELU -> Linear(head_hidden_dim, num_bins); null is one Linear.
+  head_hidden_dim: 512
 
 # Qwen3.5 input formatting.
 input:

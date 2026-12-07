@@ -558,3 +558,15 @@ def test_audit_collapses_repeated_image_tokens_for_readable_prompts():
     assert collapse_repeats(text, "<|image_pad|>") == (
         "<|vision_start|><|image_pad|>x64<|vision_end|>Task: x <|image_pad|>"
     )
+
+
+def test_qwen_head_width_follows_head_hidden_dim():
+    model = RECAPValueCritic.__new__(RECAPValueCritic)
+    model.num_value_bins = NUM_BINS
+
+    linear = model._make_value_head(2048, {})
+    mlp = model._make_value_head(2048, {"head_hidden_dim": 512})
+
+    assert isinstance(linear, torch.nn.Linear) and linear.in_features == 2048
+    assert [type(layer).__name__ for layer in mlp] == ["Linear", "GELU", "Linear"]
+    assert sum(p.numel() for p in mlp.parameters()) == 2048 * 512 + 512 + 512 * NUM_BINS + NUM_BINS

@@ -756,6 +756,18 @@ class ValueCritic(Model):
     num_value_bins: int
     train_mode: str
 
+    def _make_value_head(self, in_features: int, value_config: Mapping[str, Any]) -> nn.Module:
+        """Single ``Linear`` to the bins, or ``Linear -> GELU -> Linear`` with ``head_hidden_dim``."""
+        hidden = value_config.get("head_hidden_dim")
+        if hidden is None:
+            return nn.Linear(in_features, self.num_value_bins)
+        hidden = int(hidden)
+        if hidden < 1:
+            raise ValueError("value.head_hidden_dim must be a positive integer or null.")
+        return nn.Sequential(
+            nn.Linear(in_features, hidden), nn.GELU(), nn.Linear(hidden, self.num_value_bins)
+        )
+
     def compute_loss(self, batch: Any, outputs: Any) -> torch.Tensor:
         """Cross-entropy between the predicted return distribution and the return class."""
         name = type(self).__name__
@@ -983,7 +995,7 @@ class RECAPValueCritic(ValueCritic):
             del pretrained_model.lm_head
 
         self.backbone = backbone
-        self.value_head = nn.Linear(self.hidden_size, self.num_value_bins)
+        self.value_head = self._make_value_head(self.hidden_size, value_config)
         self.value_softmax = nn.Softmax(dim=-1)
         self.to(device=self.device, dtype=self.dtype)
         # The head is tiny and freshly initialized: keep it (and its updates) in fp32.
@@ -1302,7 +1314,7 @@ class ImageEncoderValueCritic(ValueCritic):
             raise ValueError(f"{type(self).__name__} requires a model.checkpoint mapping.")
         self.encoder = self.load_encoder(checkpoint_config)
         feature_dim = self.camera_feature_dim(self.encoder)
-        self.value_head = nn.Linear(len(self.image_keys) * feature_dim, self.num_value_bins)
+        self.value_head = self._make_value_head(len(self.image_keys) * feature_dim, value_config)
         self.value_softmax = nn.Softmax(dim=-1)
         self.register_buffer(
             "_image_mean", torch.tensor(self.image_mean).view(1, 3, 1, 1), persistent=False
