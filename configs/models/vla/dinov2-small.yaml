@@ -1,0 +1,66 @@
+# RECAP distributional value critic on DINOv2-small (ViT-S/14, about 22M parameters):
+# image encoder, CLS + mean patch pooling per camera, concatenated, plus a linear value head.
+
+model:
+  name: dinov2_value_critic
+  checkpoint:
+    source: huggingface
+    repo_id: facebook/dinov2-small
+    revision: null
+
+runtime:
+  device: cuda:0
+  requires_grad: true
+  backend: torch
+  dtype: float32
+
+training:
+  epochs: 4
+  max_steps: null
+  gradient_accumulation_steps: 1
+  mixed_precision: bf16
+  seed: 42
+
+  checkpointing:
+    save_every_steps: 500
+    keep_last_n: 8
+    resume_from: null
+
+  validation:
+    every_steps: 100
+
+  logging:
+    every_steps: 10
+
+value:
+  num_bins: 201
+  step_penalty: 1.0
+  failure_penalty: 1200.0
+  max_episode_length: 1200
+
+input:
+  image_size: [224, 224]  # multiples of 14
+
+finetuning:
+  selected_strategy: head_only
+
+  optimizer:
+    learning_rate: 1.0e-5           # encoder, full_finetune only
+    value_head_learning_rate: 1.0e-3
+    betas: [0.9, 0.95]
+    eps: 1.0e-6
+    weight_decay: 0.0
+    grad_clip_norm: 1.0
+
+  scheduler:
+    type: cosine
+    warmup_steps: 200
+    decay_steps: null
+    decay_learning_rate: 1.0e-6
+
+  strategies:
+    head_only:
+      train_mode: head
+
+    full_finetune:
+      train_mode: full

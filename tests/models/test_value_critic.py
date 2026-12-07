@@ -72,6 +72,7 @@ def make_critic(**overrides):
     model.strategy = "full_finetune"
     model.use_state = False
     model.use_actions = False
+    model.use_timestep = False
     model.num_levels = 11
     model.action_horizon = 0
     model._quantile_ranges = {}
@@ -285,6 +286,27 @@ def test_disabling_actions_or_state_removes_them_from_the_prompt():
     state_free = make_q_critic(use_state=False)
     state_free.preprocess_batch(make_q_batch())
     assert "State:" not in prompts(state_free)[0] and "Actions:" in prompts(state_free)[0]
+
+
+def test_elapsed_step_is_written_into_the_prompt_only_when_enabled():
+    batch = make_q_batch()
+    batch["frame_index"] = torch.tensor([0, 312])
+
+    model = make_q_critic(use_timestep=True)
+    model.preprocess_batch(batch)
+
+    assert prompts(model)[0].startswith("Task: put the cup in the box\nStep: 0\nState:")
+    assert prompts(model)[1].startswith("Task: open the drawer\nStep: 312\nState:")
+    off = make_q_critic()
+    off.preprocess_batch(batch)
+    assert all("Step:" not in text for text in prompts(off))
+
+
+def test_elapsed_step_is_required_when_enabled():
+    model = make_q_critic(use_timestep=True)
+
+    with pytest.raises(ValueError, match="frame_index"):
+        model.preprocess_batch(make_q_batch())
 
 
 def test_action_chunk_must_match_the_configured_horizon():

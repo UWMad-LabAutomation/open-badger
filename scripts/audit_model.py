@@ -45,6 +45,11 @@ def main() -> int:
         batch = next(iter(build_training_dataloader(dataset, data_config, seed=0)))
         print("\nmodel inputs for one real batch:")
         print("\n".join(describe_batch(model, model.preprocess_batch(batch))))
+    elif hasattr(model, "image_keys"):
+        batch = next(iter(build_training_dataloader(dataset, data_config, seed=0)))
+        pixels = model.preprocess_batch(batch)["pixel_values"]
+        print("\nmodel inputs for one real batch:")
+        print(f"pixel_values {tuple(pixels.shape)} {pixels.dtype}, cameras: {', '.join(model.image_keys)}")
     if torch.cuda.is_available():
         print(f"\nGPU memory allocated: {torch.cuda.memory_allocated() / 1e9:.1f} GB")
     return 1 if summary["violations"] or optimizer["problems"] else 0

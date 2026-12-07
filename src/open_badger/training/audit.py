@@ -19,7 +19,7 @@ def categorize(name: str) -> str:
         return "value_head"
     if ".lora_A" in name or ".lora_B" in name:
         return "lora"
-    if "visual" in name.split("."):
+    if "visual" in name.split(".") or name.startswith("encoder."):
         return "vision"
     return "base"
 

@@ -742,7 +742,123 @@ class MolmoAct2(Model):
         raise TypeError("Official MolmoAct2 outputs must be a (loss, metrics) tuple or tensor.")
 
 
-class RECAPValueCritic(Model):
+class ValueCritic(Model):
+    """Distributional value-critic machinery shared by every critic backbone.
+
+    Subclasses build the network (a backbone plus a ``value_head`` producing
+    ``value.num_bins`` logits) and implement preprocessing and ``forward``. This class
+    supplies the cross-entropy loss against ``return_class``, the diagnostics, per-group
+    optimizer parameters and checkpointing. Class 0 is the best return (see
+    ``open_badger.data.returns``).
+    """
+
+    target_key = "return_class"
+    num_value_bins: int
+    train_mode: str
+
+    def compute_loss(self, batch: Any, outputs: Any) -> torch.Tensor:
+        """Cross-entropy between the predicted return distribution and the return class."""
+        name = type(self).__name__
+        if not isinstance(batch, Mapping):
+            raise TypeError(f"{name} loss batches must be mappings.")
+        if self.target_key not in batch:
+            raise KeyError(f"{name} training batches require the {self.target_key!r} target.")
+        if not isinstance(outputs, Mapping) or not torch.is_tensor(outputs.get("logits")):
+            raise TypeError(f"{name} outputs must contain a logits tensor.")
+        logits = outputs["logits"]
+        if logits.ndim != 2 or logits.shape[-1] != self.num_value_bins:
+            raise ValueError(
+                f"{name} logits must have shape "
+                f"[batch, {self.num_value_bins}], got {tuple(logits.shape)}."
+            )
+        targets = torch.as_tensor(batch[self.target_key], device=logits.device).reshape(-1)
+        if targets.shape[0] != logits.shape[0]:
+            raise ValueError(f"{name} target count does not match the prediction batch size.")
+        if targets.dtype.is_floating_point or bool(
+            ((targets < 0) | (targets >= self.num_value_bins)).any()
+        ):
+            raise ValueError(
+                f"{self.target_key!r} must hold integer classes in [0, {self.num_value_bins - 1}]."
+            )
+        return nn.functional.cross_entropy(logits.float(), targets.long())
+
+    def compute_metrics(self, batch: Any, outputs: Any) -> dict[str, float]:
+        logits = outputs["logits"].float()
+        targets = torch.as_tensor(batch[self.target_key], device=logits.device).reshape(-1)
+        predicted = logits.argmax(dim=-1)
+        classes = torch.arange(self.num_value_bins, device=logits.device)
+        expected = (outputs["probabilities"] * classes).sum(dim=-1)
+        metrics = {
+            "accuracy": (predicted == targets).float().mean(),
+            "mean_abs_bin_error": (predicted - targets).abs().float().mean(),
+            "expected_abs_bin_error": (expected - targets).abs().mean(),
+        }
+        value = self.config.get("value") or {}
+        if value.get("max_episode_length") is not None:
+            # Classes whose grid return beats the failure penalty can only come from successes,
+            # so their probability mass is the model's predicted success probability.
+            from open_badger.data.returns import ReturnConfig, classes_to_returns
+
+            config = ReturnConfig.from_mapping(value)
+            grid = classes_to_returns(classes, config).to(logits.device)
+            success_classes = grid > -config.failure_penalty
+            metrics["pred_success_mass"] = outputs["probabilities"][:, success_classes].sum(-1).mean()
+            if torch.is_tensor(batch.get("success")):
+                metrics["true_success_rate"] = batch["success"].float().mean()
+        return metrics
+
+    def _group_learning_rates(self, optimizer_config: Mapping[str, Any]) -> dict[str, float]:
+        """Learning rate per optimizer group name, in the order groups are created."""
+        raise NotImplementedError(f"{type(self).__name__} must define its optimizer groups.")
+
+    def _parameter_group(self, name: str) -> str:
+        """The optimizer group a parameter (by name) belongs to."""
+        raise NotImplementedError(f"{type(self).__name__} must classify its parameters.")
+
+    def _partial_artifact_name(self) -> str:
+        """Checkpoint filename holding only the trainable tensors (non-full strategies)."""
+        return "value_head.safetensors"
+
+    def optimizer_parameter_groups(self) -> list[dict[str, Any]]:
+        optimizer_config = (
+            (self.config.get("finetuning", {}) or {}).get("optimizer", {}) or {}
+        )
+        rates = self._group_learning_rates(optimizer_config)
+        groups: dict[str, list[nn.Parameter]] = {name: [] for name in rates}
+        for name, parameter in self.named_parameters():
+            if parameter.requires_grad:
+                groups[self._parameter_group(name)].append(parameter)
+        return [
+            {"params": params, "lr": rates[name]} for name, params in groups.items() if params
+        ]
+
+    def training_checkpoint_artifact(self) -> tuple[str, dict[str, torch.Tensor]]:
+        """Full model for ``full``; only the trainable tensors for the other strategies."""
+        if self.train_mode == "full":
+            return "model.safetensors", dict(self.state_dict())
+        state = self.state_dict()
+        trainable = {name for name, parameter in self.named_parameters() if parameter.requires_grad}
+        return self._partial_artifact_name(), {key: state[key] for key in trainable}
+
+    def load_training_checkpoint_artifact(
+        self,
+        artifact_name: str,
+        tensors: Mapping[str, torch.Tensor],
+    ) -> None:
+        expected_name, expected = self.training_checkpoint_artifact()
+        if artifact_name != expected_name:
+            raise ValueError(
+                f"Checkpoint artifact {artifact_name!r} does not match the selected "
+                f"strategy; expected {expected_name!r}."
+            )
+        if set(tensors) != set(expected):
+            raise ValueError("Checkpoint tensors do not match this critic's trainable state.")
+        incompatible = self.load_state_dict(dict(tensors), strict=self.train_mode == "full")
+        if incompatible.unexpected_keys:
+            raise ValueError(f"Checkpoint has unexpected tensors: {incompatible.unexpected_keys}.")
+
+
+class RECAPValueCritic(ValueCritic):
     """Distributional RECAP value critic on a Qwen3.5 vision-language backbone.
 
     The head predicts a categorical distribution over ``value.num_bins`` return
@@ -752,7 +868,6 @@ class RECAPValueCritic(Model):
 
     model_name = "recap_value_critic"
     hidden_size = 2048
-    target_key = "return_class"
     # Language-model linear layers adapted by the ``lora`` strategy (the vision tower and
     # projector are never adapted). The tiny in_proj_a/in_proj_b gates are left alone.
     default_lora_targets = (
@@ -761,10 +876,11 @@ class RECAPValueCritic(Model):
         "gate_proj", "up_proj", "down_proj",
     )
     default_prompt = (
-        "Task: {task}\n{state}\n{actions}\nEstimate how well the task is progressing."
+        "Task: {task}\n{timestep}\n{state}\n{actions}\nEstimate how well the task is progressing."
     )
     state_key = "observation.state"
     action_key = "action"
+    timestep_key = "frame_index"
 
     def build_network(self) -> None:
         try:
@@ -818,6 +934,8 @@ class RECAPValueCritic(Model):
         # With actions the critic estimates Q(o, a); without, the state-only value V(o).
         self.use_state = bool(input_config.get("use_state", True))
         self.use_actions = bool(input_config.get("use_actions", True))
+        # Elapsed frame number in the episode (the batch's frame_index), written into the prompt.
+        self.use_timestep = bool(input_config.get("use_timestep", False))
         self.num_levels = int(input_config.get("num_levels", 256))
         if self.num_levels < 2:
             raise ValueError("input.num_levels must be at least two.")
@@ -832,6 +950,7 @@ class RECAPValueCritic(Model):
         for enabled, placeholder, option in (
             (self.use_state, "{state}", "use_state"),
             (self.use_actions, "{actions}", "use_actions"),
+            (self.use_timestep, "{timestep}", "use_timestep"),
         ):
             if enabled and placeholder not in self.prompt:
                 raise ValueError(
@@ -939,6 +1058,16 @@ class RECAPValueCritic(Model):
         unit = ((values.to(torch.float32) - low) / span).clamp(0.0, 1.0)
         return torch.round(unit * (self.num_levels - 1)).to(torch.long)
 
+    def _timestep_texts(self, batch: Mapping[str, Any], batch_size: int) -> list[str]:
+        if not self.use_timestep:
+            return [""] * batch_size
+        steps = batch.get(self.timestep_key)
+        if not isinstance(steps, torch.Tensor) or steps.numel() != batch_size:
+            raise ValueError(
+                f"Critic batches require {self.timestep_key!r} with one value per example."
+            )
+        return [f"Step: {int(step)}" for step in steps.reshape(-1).tolist()]
+
     def _state_texts(self, batch: Mapping[str, Any], batch_size: int) -> list[str]:
         if not self.use_state:
             return [""] * batch_size
@@ -1023,11 +1152,12 @@ class RECAPValueCritic(Model):
             raise ValueError("RECAPValueCritic batches require one 'task' string per example.")
 
         batch_size = len(images_by_example)
+        steps = self._timestep_texts(batch, batch_size)
         states = self._state_texts(batch, batch_size)
         actions = self._action_texts(batch, batch_size)
         texts = []
-        for task, state, action in zip(tasks, states, actions, strict=True):
-            prompt = self.prompt.format(task=task, state=state, actions=action)
+        for task, step, state, action in zip(tasks, steps, states, actions, strict=True):
+            prompt = self.prompt.format(task=task, timestep=step, state=state, actions=action)
             prompt = re.sub(r"\n{2,}", "\n", prompt).strip()
             content = [{"type": "image"} for _ in self.image_keys]
             content.append({"type": "text", "text": prompt})
@@ -1094,115 +1224,197 @@ class RECAPValueCritic(Model):
         logits = self.value_head(pooled.float())
         return {"logits": logits, "probabilities": self.value_softmax(logits)}
 
-    def compute_loss(self, batch: Any, outputs: Any) -> torch.Tensor:
-        """Cross-entropy between the predicted return distribution and the return class."""
-        if not isinstance(batch, Mapping):
-            raise TypeError("RECAPValueCritic loss batches must be mappings.")
-        if self.target_key not in batch:
-            raise KeyError(
-                f"RECAPValueCritic training batches require the {self.target_key!r} target."
-            )
-        if not isinstance(outputs, Mapping) or not torch.is_tensor(outputs.get("logits")):
-            raise TypeError("RECAPValueCritic outputs must contain a logits tensor.")
-        logits = outputs["logits"]
-        if logits.ndim != 2 or logits.shape[-1] != self.num_value_bins:
-            raise ValueError(
-                "RECAPValueCritic logits must have shape "
-                f"[batch, {self.num_value_bins}], got {tuple(logits.shape)}."
-            )
-        targets = torch.as_tensor(batch[self.target_key], device=logits.device).reshape(-1)
-        if targets.shape[0] != logits.shape[0]:
-            raise ValueError(
-                "RECAPValueCritic target count does not match the prediction batch size."
-            )
-        if targets.dtype.is_floating_point or bool(
-            ((targets < 0) | (targets >= self.num_value_bins)).any()
-        ):
-            raise ValueError(
-                f"{self.target_key!r} must hold integer classes in [0, {self.num_value_bins - 1}]."
-            )
-        return nn.functional.cross_entropy(logits.float(), targets.long())
-
-    def compute_metrics(self, batch: Any, outputs: Any) -> dict[str, float]:
-        logits = outputs["logits"].float()
-        targets = torch.as_tensor(batch[self.target_key], device=logits.device).reshape(-1)
-        predicted = logits.argmax(dim=-1)
-        classes = torch.arange(self.num_value_bins, device=logits.device)
-        expected = (outputs["probabilities"] * classes).sum(dim=-1)
-        metrics = {
-            "accuracy": (predicted == targets).float().mean(),
-            "mean_abs_bin_error": (predicted - targets).abs().float().mean(),
-            "expected_abs_bin_error": (expected - targets).abs().mean(),
-        }
-        value = self.config.get("value") or {}
-        if value.get("max_episode_length") is not None:
-            # Classes whose grid return beats the failure penalty can only come from successes,
-            # so their probability mass is the model's predicted success probability.
-            from open_badger.data.returns import ReturnConfig, classes_to_returns
-
-            config = ReturnConfig.from_mapping(value)
-            grid = classes_to_returns(classes, config).to(logits.device)
-            success_classes = grid > -config.failure_penalty
-            metrics["pred_success_mass"] = outputs["probabilities"][:, success_classes].sum(-1).mean()
-            if torch.is_tensor(batch.get("success")):
-                metrics["true_success_rate"] = batch["success"].float().mean()
-        return metrics
-
-    def optimizer_parameter_groups(self) -> list[dict[str, Any]]:
-        """Separate learning rates for the language model, LoRA adapters, vision tower and head."""
-        optimizer_config = (
-            (self.config.get("finetuning", {}) or {}).get("optimizer", {}) or {}
-        )
+    def _group_learning_rates(self, optimizer_config: Mapping[str, Any]) -> dict[str, float]:
+        """Separate rates for the language model, LoRA adapters, vision tower and head."""
         base = float(optimizer_config.get("learning_rate", 1.0e-5))
-        rates = {
+        return {
             "language": base,
             "lora": float(optimizer_config.get("lora_learning_rate", base)),
             "vision": float(optimizer_config.get("vision_learning_rate", base)),
             "value_head": float(optimizer_config.get("value_head_learning_rate", base)),
         }
-        groups: dict[str, list[nn.Parameter]] = {name: [] for name in rates}
-        for name, parameter in self.named_parameters():
-            if not parameter.requires_grad:
-                continue
-            if name.startswith("value_head"):
-                groups["value_head"].append(parameter)
-            elif "lora_A" in name or "lora_B" in name:
-                groups["lora"].append(parameter)
-            elif "visual" in name.split("."):
-                groups["vision"].append(parameter)
-            else:
-                groups["language"].append(parameter)
-        return [
-            {"params": params, "lr": rates[name]}
-            for name, params in groups.items()
-            if params
-        ]
 
-    def training_checkpoint_artifact(self) -> tuple[str, dict[str, torch.Tensor]]:
-        """Full model for ``full``; only the trainable tensors for ``lora`` and ``head``."""
-        if self.train_mode == "full":
-            return "model.safetensors", dict(self.state_dict())
-        state = self.state_dict()
-        trainable = {name for name, parameter in self.named_parameters() if parameter.requires_grad}
-        name = "lora.safetensors" if self.train_mode == "lora" else "value_head.safetensors"
-        return name, {key: state[key] for key in trainable}
+    def _parameter_group(self, name: str) -> str:
+        if name.startswith("value_head"):
+            return "value_head"
+        if "lora_A" in name or "lora_B" in name:
+            return "lora"
+        if "visual" in name.split("."):
+            return "vision"
+        return "language"
 
-    def load_training_checkpoint_artifact(
-        self,
-        artifact_name: str,
-        tensors: Mapping[str, torch.Tensor],
-    ) -> None:
-        expected_name, expected = self.training_checkpoint_artifact()
-        if artifact_name != expected_name:
+    def _partial_artifact_name(self) -> str:
+        return "lora.safetensors" if self.train_mode == "lora" else "value_head.safetensors"
+
+class ImageEncoderValueCritic(ValueCritic):
+    """Value critic on a pure image encoder (no language input).
+
+    Each configured camera is resized and normalized, encoded to one pooled feature vector,
+    and the camera vectors are concatenated into a single linear ``value_head`` producing
+    ``value.num_bins`` logits. Strategies: ``full`` trains the encoder and head; ``head``
+    freezes the encoder. Robot state, actions and the task text are not inputs.
+    """
+
+    image_mean = (0.485, 0.456, 0.406)
+    image_std = (0.229, 0.224, 0.225)
+    default_image_size = 224
+    strategy_modes = ("full", "head")
+
+    def load_encoder(self, checkpoint_config: Mapping[str, Any]) -> nn.Module:
+        """Return the pretrained encoder module."""
+        raise NotImplementedError(f"{type(self).__name__} must implement load_encoder().")
+
+    def camera_feature_dim(self, encoder: nn.Module) -> int:
+        """Width of the pooled feature vector :meth:`encode` returns for one camera."""
+        raise NotImplementedError(f"{type(self).__name__} must implement camera_feature_dim().")
+
+    def encode(self, pixel_values: torch.Tensor) -> torch.Tensor:
+        """Pool ``[N, 3, H, W]`` normalized images into ``[N, camera_feature_dim]`` features."""
+        raise NotImplementedError(f"{type(self).__name__} must implement encode().")
+
+    def build_network(self) -> None:
+        data_config = self.config.get("data", {}) or {}
+        value_config = self.config.get("value", {}) or {}
+        input_config = self.config.get("input", {}) or {}
+        finetuning = self.config.get("finetuning", {}) or {}
+        strategy_name = str(finetuning.get("selected_strategy", "full_finetune"))
+        strategy_config = (finetuning.get("strategies", {}) or {}).get(strategy_name)
+        if not isinstance(strategy_config, Mapping):
+            raise KeyError(f"Unknown critic fine-tuning strategy {strategy_name!r}.")
+        self.strategy = strategy_name
+        self.train_mode = str(strategy_config.get("train_mode", "full"))
+        if self.train_mode not in self.strategy_modes:
             raise ValueError(
-                f"Checkpoint artifact {artifact_name!r} does not match the selected "
-                f"strategy; expected {expected_name!r}."
+                f"{type(self).__name__} supports train_mode {' or '.join(self.strategy_modes)}, "
+                f"got {self.train_mode!r}."
             )
-        if set(tensors) != set(expected):
-            raise ValueError("Checkpoint tensors do not match this critic's trainable state.")
-        incompatible = self.load_state_dict(dict(tensors), strict=self.train_mode == "full")
-        if incompatible.unexpected_keys:
-            raise ValueError(f"Checkpoint has unexpected tensors: {incompatible.unexpected_keys}.")
+
+        self.image_keys = list((data_config.get("features", {}) or {}).get("image_keys") or [])
+        if not self.image_keys:
+            raise ValueError(f"{type(self).__name__} requires data.features.image_keys.")
+        self.num_value_bins = int(value_config.get("num_bins", 201))
+        image_size = input_config.get("image_size") or [self.default_image_size] * 2
+        self.image_size = (int(image_size[0]), int(image_size[1]))
+
+        model_config = self.config.get("model", self.config) or {}
+        checkpoint_config = model_config.get("checkpoint", {}) or {}
+        if not isinstance(checkpoint_config, Mapping) or not checkpoint_config:
+            raise ValueError(f"{type(self).__name__} requires a model.checkpoint mapping.")
+        self.encoder = self.load_encoder(checkpoint_config)
+        feature_dim = self.camera_feature_dim(self.encoder)
+        self.value_head = nn.Linear(len(self.image_keys) * feature_dim, self.num_value_bins)
+        self.value_softmax = nn.Softmax(dim=-1)
+        self.register_buffer(
+            "_image_mean", torch.tensor(self.image_mean).view(1, 3, 1, 1), persistent=False
+        )
+        self.register_buffer(
+            "_image_std", torch.tensor(self.image_std).view(1, 3, 1, 1), persistent=False
+        )
+        self.to(device=self.device, dtype=self.dtype)
+        self.value_head.float()
+        self.encoder.requires_grad_(self.train_mode == "full")
+
+    @property
+    def preprocessor_handles_device(self) -> bool:
+        return True
+
+    def preprocess_batch(self, batch: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Stack the cameras into ``pixel_values`` of shape ``[batch, cameras, 3, H, W]``."""
+        if not isinstance(batch, Mapping):
+            raise TypeError(f"{type(self).__name__} expects a mapping batch.")
+        cameras = []
+        for key in self.image_keys:
+            frames = batch.get(key)
+            if not torch.is_tensor(frames) or frames.ndim != 4:
+                raise TypeError(f"Camera input {key!r} must be a [batch, 3, H, W] tensor.")
+            frames = frames.to(self.device)
+            frames = frames.float() / 255.0 if frames.dtype == torch.uint8 else frames.float()
+            if tuple(frames.shape[-2:]) != self.image_size:
+                frames = nn.functional.interpolate(
+                    frames, size=self.image_size, mode="bilinear", antialias=True,
+                    align_corners=False,
+                )
+            frames = (frames.clamp(0.0, 1.0) - self._image_mean) / self._image_std
+            cameras.append(frames)
+        return {"pixel_values": torch.stack(cameras, dim=1).to(self.dtype)}
+
+    def forward(self, inputs: Mapping[str, Any], **kwargs: Any) -> dict[str, torch.Tensor]:
+        pixels = inputs["pixel_values"] if isinstance(inputs, Mapping) else None
+        if (
+            not torch.is_tensor(pixels)
+            or pixels.ndim != 5
+            or pixels.shape[1] != len(self.image_keys)
+        ):
+            raise ValueError(
+                f"{type(self).__name__} expects pixel_values [batch, {len(self.image_keys)}, 3, H, W]."
+            )
+        batch_size, cameras = pixels.shape[:2]
+        features = self.encode(pixels.flatten(0, 1))
+        if features.ndim != 2 or features.shape[0] != batch_size * cameras:
+            raise TypeError(f"{type(self).__name__}.encode() must return [images, features].")
+        logits = self.value_head(features.reshape(batch_size, -1).float())
+        return {"logits": logits, "probabilities": self.value_softmax(logits)}
+
+    def _group_learning_rates(self, optimizer_config: Mapping[str, Any]) -> dict[str, float]:
+        base = float(optimizer_config.get("learning_rate", 1.0e-5))
+        return {
+            "encoder": base,
+            "value_head": float(optimizer_config.get("value_head_learning_rate", base)),
+        }
+
+    def _parameter_group(self, name: str) -> str:
+        return "value_head" if name.startswith("value_head") else "encoder"
+
+
+class DINOv2ValueCritic(ImageEncoderValueCritic):
+    """Value critic on DINOv2 (ViT-S/14, about 22M parameters).
+
+    Pooling is the CLS token concatenated with the mean of the patch tokens (2 x 384 per
+    camera), read after the encoder's final LayerNorm. Image sizes must be multiples of 14.
+    """
+
+    model_name = "dinov2_value_critic"
+    default_image_size = 224
+
+    def load_encoder(self, checkpoint_config: Mapping[str, Any]) -> nn.Module:
+        from transformers import Dinov2Model
+
+        checkpoint = checkpoint_config.get("repo_id") or checkpoint_config.get("path")
+        if not checkpoint:
+            raise ValueError("DINOv2ValueCritic requires `model.checkpoint.repo_id` (or `path`).")
+        return Dinov2Model.from_pretrained(
+            str(checkpoint), revision=checkpoint_config.get("revision"), dtype=self.dtype
+        )
+
+    def camera_feature_dim(self, encoder: nn.Module) -> int:
+        return 2 * int(encoder.config.hidden_size)
+
+    def encode(self, pixel_values: torch.Tensor) -> torch.Tensor:
+        hidden = self.encoder(pixel_values=pixel_values).last_hidden_state
+        return torch.cat([hidden[:, 0], hidden[:, 1:].mean(dim=1)], dim=-1)
+
+
+class VJEPA21ValueCritic(ImageEncoderValueCritic):
+    """Value critic on the V-JEPA 2.1 ViT-B encoder (about 80M parameters).
+
+    Each camera frame goes through the encoder's single-image path (a one-frame clip), and its
+    patch tokens, read after the final LayerNorm, are mean-pooled (768 per camera).
+    """
+
+    model_name = "vjepa2_value_critic"
+    default_image_size = 384
+
+    def load_encoder(self, checkpoint_config: Mapping[str, Any]) -> nn.Module:
+        from open_badger.models.vjepa import load_vjepa2_1_encoder
+
+        return load_vjepa2_1_encoder(checkpoint_config)
+
+    def camera_feature_dim(self, encoder: nn.Module) -> int:
+        return int(encoder.embed_dim)
+
+    def encode(self, pixel_values: torch.Tensor) -> torch.Tensor:
+        tokens = self.encoder(pixel_values.unsqueeze(2))
+        return tokens.mean(dim=1)
 
 
 class ModelRegistry:
@@ -1267,6 +1479,16 @@ class ModelRegistry:
 
 ModelRegistry.register("molmoact2")(MolmoAct2)
 ModelRegistry.register("recap_value_critic")(RECAPValueCritic)
+ModelRegistry.register("dinov2_value_critic")(DINOv2ValueCritic)
+ModelRegistry.register("vjepa2_value_critic")(VJEPA21ValueCritic)
 
 
-__all__ = ["Model", "ModelRegistry", "MolmoAct2", "RECAPValueCritic"]
+__all__ = [
+    "DINOv2ValueCritic",
+    "Model",
+    "ModelRegistry",
+    "MolmoAct2",
+    "RECAPValueCritic",
+    "VJEPA21ValueCritic",
+    "ValueCritic",
+]

@@ -65,8 +65,10 @@ input:
   # Quantization levels per value. 1000 keeps 3-digit tokens but resolves per-step motion
   # (~1-2.5 levels per frame vs ~0.25-0.65 at 256).
   num_levels: 1000
-  # Placeholders: {task}, {state}, {actions}. Disabled blocks render empty.
-  prompt: "Task: {task}\n{state}\n{actions}\nEstimate how well the task is progressing."
+  # Elapsed frame number in the episode (the batch's frame_index), as text.
+  use_timestep: true
+  # Placeholders: {task}, {timestep}, {state}, {actions}. Disabled blocks render empty.
+  prompt: "Task: {task}\n{timestep}\n{state}\n{actions}\nEstimate how well the task is progressing."
 
 finetuning:
   selected_strategy: lora
