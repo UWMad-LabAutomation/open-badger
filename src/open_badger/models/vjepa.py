@@ -71,6 +71,30 @@ def ensure_weights(url: str, cache_dir: Path) -> Path:
     return destination
 
 
+IMAGE_MEAN = (0.485, 0.456, 0.406)
+IMAGE_STD = (0.229, 0.224, 0.225)
+
+
+def encode_clips(
+    encoder: nn.Module, frames: torch.Tensor, image_size: tuple[int, int]
+) -> torch.Tensor:
+    """Encode ``[clips, time, 3, H, W]`` frames in [0, 1] into ``[clips, tokens, embed_dim]``.
+
+    Tokens are ordered (tubelet, row, column), as the encoder's Conv3d patch embedding flattens them.
+    """
+    clips, time = frames.shape[:2]
+    x = frames.flatten(0, 1).float()
+    if tuple(x.shape[-2:]) != tuple(image_size):
+        x = nn.functional.interpolate(
+            x, size=tuple(image_size), mode="bilinear", antialias=True, align_corners=False
+        )
+    mean = torch.tensor(IMAGE_MEAN, device=x.device).view(1, 3, 1, 1)
+    std = torch.tensor(IMAGE_STD, device=x.device).view(1, 3, 1, 1)
+    x = ((x.clamp(0.0, 1.0) - mean) / std).view(clips, time, 3, *image_size).transpose(1, 2)
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=x.is_cuda):
+        return encoder(x)
+
+
 def load_vjepa2_1_encoder(checkpoint_config: Mapping[str, Any]) -> nn.Module:
     """Build the pretrained V-JEPA 2.1 ViT-B encoder (``embed_dim`` 768, about 80M parameters)."""
     cache_dir = Path(checkpoint_config.get("cache_dir") or default_cache_dir())

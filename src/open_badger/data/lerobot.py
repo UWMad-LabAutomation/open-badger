@@ -66,6 +66,16 @@ def build_delta_timestamps(
     return delta_timestamps or None
 
 
+def observation_history_stride(sampling_config: Mapping[str, Any], *, fps: float) -> int:
+    """Frames between consecutive history observations."""
+    return _frame_stride(
+        sampling_config.get("observation_history_spacing_seconds"),
+        fps=fps,
+        tolerance_s=float(sampling_config.get("tolerance_s", DEFAULT_TOLERANCE_S)),
+        name="data.sampling.observation_history_spacing_seconds",
+    )
+
+
 def open_lerobot_dataset(
     data_config: Mapping[str, Any],
     *,

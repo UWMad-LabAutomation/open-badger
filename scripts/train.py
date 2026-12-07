@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import re
 from collections.abc import Mapping
@@ -15,11 +16,15 @@ from torch.utils.data import DataLoader, Dataset, Subset
 from open_badger.data import (
     OUTCOMES_RELATIVE_PATH,
     DatasetMetadata,
+    LatentCache,
+    LatentWindowDataset,
     ReturnConfig,
     ReturnLabeledDataset,
     effective_episode_lengths,
     load_episode_records,
+    observation_history_stride,
     open_lerobot_dataset,
+    read_frame_columns,
     selected_episode_lengths,
     split_validation_episodes,
 )
@@ -304,25 +309,34 @@ def _prepare_training_data(
             value_config, longest_episode=max(labeled.values())
         )
     candidates = sorted(full.episodes if full.episodes is not None else range(full.meta.total_episodes))
+    test_episodes = set(_test_episodes(data_config))
+    candidates = [e for e in candidates if e not in test_episodes]
     validation_episodes = _split_validation(data_config, candidates, outcomes, records)
+    latent_options = _latent_options(data_config, model_config, full) if data_config.get("latents") else None
 
     def wrap(dataset: Any) -> Dataset:
         if not value_config:
             return dataset
+        if latent_options is not None:
+            return LatentWindowDataset(
+                dataset, outcomes, value_config, config=return_config,
+                terminal_frames=terminal_frames, records=records, **latent_options,
+            )
         return ReturnLabeledDataset(
             dataset, outcomes, value_config, config=return_config, terminal_frames=terminal_frames
         )
 
     train_raw = full
     validation_sets: dict[str, Dataset] = {}
-    if validation_episodes:
+    if validation_episodes or test_episodes:
         held_out = {e for episodes in validation_episodes.values() for e in episodes}
         data_config["source"]["episodes"] = [e for e in candidates if e not in held_out]
+        train_raw = open_lerobot_dataset(data_config)
+    if validation_episodes:
         data_config["validation"] = {
             **(data_config.get("validation") or {}),
             "resolved_episodes": validation_episodes,
         }
-        train_raw = open_lerobot_dataset(data_config)
         stride = max(1, int((data_config["validation"] or {}).get("frame_stride", 1)))
         for group, episodes in validation_episodes.items():
             group_dataset = wrap(open_lerobot_dataset(data_config, episodes=episodes))
@@ -330,6 +344,40 @@ def _prepare_training_data(
     metadata = DatasetMetadata.from_lerobot(train_raw)
     model_config["data"] = data_config
     return model_config, data_config, wrap(train_raw), metadata, validation_sets
+
+
+def _test_episodes(data_config: Mapping[str, Any]) -> list[int]:
+    """Episodes of ``data.split.path`` (scripts/prepare_critic_split.py) kept out of training."""
+    path = (data_config.get("split") or {}).get("path")
+    if not path:
+        return []
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"{path} not found; create it with scripts/prepare_critic_split.py.")
+    return [int(e) for e in json.loads(Path(path).read_text(encoding="utf-8"))["test_episodes"]]
+
+
+def _latent_options(
+    data_config: Mapping[str, Any], model_config: Mapping[str, Any], dataset: Any
+) -> dict[str, Any]:
+    """Keyword arguments for ``LatentWindowDataset``, shared by the train and validation sets."""
+    sampling = data_config.get("sampling", {}) or {}
+    latents = data_config["latents"]
+    options = {
+        "history_steps": int(sampling.get("observation_history_steps", 1)),
+        "history_stride": observation_history_stride(sampling, fps=float(dataset.meta.fps)),
+        "horizon": int(sampling.get("action_horizon", 0)),
+        "anchor_stride": int(latents["anchor_stride"]),
+    }
+    cache = LatentCache(latents["cache_dir"])
+    cache.check({**options, "camera_keys": list(data_config["features"]["image_keys"])})
+    predictive = model_config.get("predictive", {}) or {}
+    return {
+        **options,
+        "cache": cache,
+        "columns": read_frame_columns(dataset.root, ("observation.state", "action")),
+        "task_names": list((model_config.get("input", {}) or {}).get("task_names") or []),
+        "load_future": float(predictive.get("loss_weight", 0.0)) > 0,
+    }
 
 
 def _split_validation(
@@ -342,7 +390,8 @@ def _split_validation(
 
     ``validation.episodes`` lists them explicitly, and ``validation.split`` selects the episodes
     whose outcomes record has that ``split`` value; otherwise ``num_success`` and
-    ``num_failure`` are drawn with ``seed``, stratified by episode outcome.
+    ``num_failure`` are drawn with ``seed``, stratified by episode outcome. ``group_by: task``
+    names the groups ``<task>/<outcome>``.
     """
     validation = data_config.get("validation") or {}
     explicit = validation.get("episodes")
@@ -380,6 +429,14 @@ def _split_validation(
         groups = {"success": held_success, "failure": held_failure}
     else:
         return {}
+    if validation.get("group_by") == "task":
+        if records is None:
+            raise ValueError("validation.group_by: task needs episode outcome records.")
+        by_task: dict[str, list[int]] = {}
+        for name, eps in groups.items():
+            for e in eps:
+                by_task.setdefault(f"{records[e].get('task')}/{name}", []).append(e)
+        groups = by_task
     groups = {name: eps for name, eps in groups.items() if eps}
     if sum(len(eps) for eps in groups.values()) >= len(candidates):
         raise ValueError("The validation split leaves no training episodes.")
@@ -494,6 +551,8 @@ def _prepare_checkpointing(
             "value": None if value_identity is None else dict(value_identity),
             # State/action inputs change what the critic scores, so a resume must match.
             "input": dict(model_config.get("input", {}) or {}) or None,
+            "latents": data_config.get("latents"),
+            "split": data_config.get("split"),
             "batch_size": int(data_config.get("loader", {}).get("batch_size", 1)),
             "shuffle": bool(data_config.get("loader", {}).get("shuffle", True)),
             "drop_last": bool(data_config.get("loader", {}).get("drop_last", False)),
