@@ -94,6 +94,8 @@ def test_training_loss_adds_weighted_prediction_loss_and_evaluation_returns_q_lo
     metrics = result["metrics"]
     expected = metrics["loss_q"] + 0.1 * metrics["loss_pred"]
     assert result["loss"].item() == pytest.approx(expected, rel=1e-5)
+    assert metrics["loss_pred_weighted"] == pytest.approx(0.1 * metrics["loss_pred"], rel=1e-5)
+    assert metrics["loss_total"] == pytest.approx(expected, rel=1e-5)
     assert {"expected_return_mae", "pred_success_mass", "accuracy"} <= set(metrics)
     model.eval()
     result = model.training_step(make_batch())
@@ -173,4 +175,4 @@ def test_shipped_configs_compose():
     assert data_config["sampling"]["observation_history_steps"] == 4
     assert data_config["sampling"]["observation_history_spacing_seconds"] == 0.2
     assert model_config["input"]["image_size"] == [384, 384]
-    assert model_config["predictive"]["loss_weight"] == 0.1
+    assert model_config["predictive"]["loss_weight"] == 10.0

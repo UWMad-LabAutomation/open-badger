@@ -59,7 +59,7 @@ predictive:
   num_latents: 128
   dropout: 0.1
   # 0 trains Q alone (no decoder, no future latents loaded).
-  loss_weight: 0.1
+  loss_weight: 10.0
   gradient_diagnostics_every: 100
 
 finetuning:

@@ -313,6 +313,7 @@ class VJEPAPredictiveQCritic(ValueCritic):
             metrics["loss_total"] = total.detach()
             if loss_pred is not None:
                 metrics["loss_pred"] = loss_pred.detach()
+                metrics["loss_pred_weighted"] = self.loss_weight * loss_pred.detach()
         return {
             "loss": total if self.training else loss_q,
             "outputs": outputs,
