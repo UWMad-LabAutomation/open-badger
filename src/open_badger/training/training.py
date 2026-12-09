@@ -63,7 +63,14 @@ def load_training_config(
         if data_config_path
         else (job_path.parent / str(data_section["config"])).resolve()
     )
-    model_config = _read_yaml_mapping(model_path)
+    model_config = _select_model_variant(
+        _read_yaml_mapping(model_path), model_section.get("variant"), model_path
+    )
+    overrides = model_section.get("overrides")
+    if overrides:
+        if not isinstance(overrides, Mapping):
+            raise TypeError("Training config's model.overrides must be a mapping.")
+        model_config = _deep_merge(model_config, overrides)
     data_config = _read_yaml_mapping(data_path)
 
     finetuning = dict(model_config.get("finetuning", {}) or {})
@@ -97,6 +104,34 @@ def load_training_config(
         model_config["training"] = model_training
     model_config["data"] = data_config
     return model_config, data_config
+
+
+def _deep_merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
+    """Merge nested mappings; any other value, lists included, is replaced."""
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, Mapping) and isinstance(merged.get(key), Mapping):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _select_model_variant(
+    model_config: dict[str, Any], variant: str | None, path: Path
+) -> dict[str, Any]:
+    """Resolve a model YAML's ``variants`` section: shared settings merged with the chosen variant."""
+    variants = model_config.pop("variants", None)
+    if variants is None:
+        if variant is not None:
+            raise ValueError(f"{path.name} defines no variants, but model.variant is {variant!r}.")
+        return model_config
+    if not isinstance(variants, Mapping):
+        raise TypeError(f"The variants section of {path.name} must be a mapping.")
+    if variant not in variants:
+        available = ", ".join(sorted(str(name) for name in variants))
+        raise ValueError(f"{path.name} needs model.variant to be one of: {available}.")
+    return _deep_merge(model_config, variants[variant])
 
 
 def _read_yaml_mapping(path: Path) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 # dinov2 value-critic training composition (strategy head_only or full_finetune).
 
 model:
-  config: ../models/vla/dinov2-small.yaml
+  config: ../models/critics/dinov2-small.yaml
   strategy: head_only
 
 data:

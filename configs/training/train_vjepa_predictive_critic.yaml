@@ -1,7 +1,8 @@
 # Predictive V-JEPA Q critic on RoboCasa (cache latents first with scripts/cache_vjepa_latents.py).
 
 model:
-  config: ../models/vla/vjepa2.1-vitb-predictive.yaml
+  config: ../models/critics/vjepa2.1-vitb.yaml
+  variant: predictive
   strategy: full_finetune
 
 data:

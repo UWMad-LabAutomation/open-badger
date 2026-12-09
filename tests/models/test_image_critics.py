@@ -434,6 +434,6 @@ def test_hidden_dim_must_be_positive(hidden):
 def test_shipped_critic_configs_use_a_512_wide_hidden_head():
     import yaml
 
-    for name in ("qwen3.5-2b", "dinov2-small", "vjepa2.1-vitb"):
-        loaded = yaml.safe_load((REPO / "configs" / "models" / "vla" / f"{name}.yaml").read_text())
+    for folder, name in (("vla", "qwen3.5-2b"), ("critics", "dinov2-small"), ("critics", "vjepa2.1-vitb")):
+        loaded = yaml.safe_load((REPO / "configs" / "models" / folder / f"{name}.yaml").read_text())
         assert loaded["value"]["head_hidden_dim"] == 512

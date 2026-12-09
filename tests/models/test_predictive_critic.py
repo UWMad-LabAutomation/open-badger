@@ -179,6 +179,18 @@ def test_shipped_configs_compose():
     assert model_config["predictive"]["loss_weight"] == 10.0
 
 
+def test_droid_job_overrides_the_shared_predictive_variant():
+    model_config, _ = load_training_config(
+        Path(__file__).resolve().parents[2] / "configs/training/train_vjepa_predictive_critic_droid.yaml"
+    )
+    assert model_config["model"]["name"] == "vjepa_predictive_q_critic"
+    assert model_config["input"]["image_size"] == [384, 384]
+    assert model_config["input"]["task_names"] == ["put everything into the box"]
+    assert model_config["training"]["validation"]["every_steps"] == 250
+    assert model_config["finetuning"]["scheduler"]["warmup_steps"] == 70
+    assert model_config["predictive"]["loss_weight"] == 10.0
+
+
 def test_q_ignores_actions_when_they_are_not_an_input(critic):
     model = critic(use_actions=False).eval()
     batch = make_batch()

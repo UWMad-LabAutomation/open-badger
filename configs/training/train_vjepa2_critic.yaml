@@ -1,7 +1,8 @@
 # vjepa2 value-critic training composition (strategy head_only or full_finetune).
 
 model:
-  config: ../models/vla/vjepa2.1-vitb.yaml
+  config: ../models/critics/vjepa2.1-vitb.yaml
+  variant: value_critic
   strategy: head_only
 
 data:

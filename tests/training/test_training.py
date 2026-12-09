@@ -370,6 +370,45 @@ def test_load_training_config_supports_strategy_override():
     assert model_config["finetuning"]["action_expert_only"] is False
 
 
+def test_model_variant_and_overrides_compose_one_model_file(tmp_path):
+    (tmp_path / "model.yaml").write_text(
+        "runtime: {device: cuda:0}\n"
+        "finetuning: {optimizer: {eps: 1.0e-6}}\n"
+        "variants:\n"
+        "  small: {model: {name: small}, input: {size: [8, 8], names: [a, b]}, "
+        "finetuning: {strategies: {full: {}}}}\n"
+        "  large: {model: {name: large}, finetuning: {strategies: {full: {}}}}\n"
+    )
+    (tmp_path / "data.yaml").write_text("loader: {}\n")
+
+    def job(model_lines):
+        path = tmp_path / "job.yaml"
+        path.write_text("model:\n  config: model.yaml\n  strategy: full\n" + model_lines + "data:\n  config: data.yaml\n")
+        return path
+
+    config, _ = load_training_config(job("  variant: small\n  overrides:\n    input: {names: [c]}\n"))
+    assert config["model"]["name"] == "small" and config["runtime"]["device"] == "cuda:0"
+    assert config["input"] == {"size": [8, 8], "names": ["c"]}
+    assert config["finetuning"]["optimizer"]["eps"] == 1.0e-6
+    assert "variants" not in config
+
+    with pytest.raises(ValueError, match="one of: large, small"):
+        load_training_config(job(""))
+    with pytest.raises(ValueError, match="one of: large, small"):
+        load_training_config(job("  variant: medium\n"))
+
+
+def test_model_variant_requires_a_file_with_variants(tmp_path):
+    (tmp_path / "model.yaml").write_text("finetuning: {strategies: {full: {}}}\n")
+    (tmp_path / "data.yaml").write_text("loader: {}\n")
+    (tmp_path / "job.yaml").write_text(
+        "model: {config: model.yaml, strategy: full, variant: small}\ndata: {config: data.yaml}\n"
+    )
+
+    with pytest.raises(ValueError, match="defines no variants"):
+        load_training_config(tmp_path / "job.yaml")
+
+
 def test_action_expert_only_is_a_finetuning_strategy():
     repository_root = Path(__file__).resolve().parents[2]
 
