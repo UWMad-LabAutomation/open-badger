@@ -7,7 +7,8 @@ only reads the cache. It changes no critic, checkpoint, reward or latent.
 ## What is computed
 
 - **Data.** Training-pool episodes only (the dataset's `train` split minus the fixed test split; validation episodes
-  are not used). The default task set `six` is the original six-task critic selection (`CoffeeSetupMug`,
+  are not used) that pass the data config's `source_filter` (human demonstrations are excluded; the episode counts
+  below were measured before that filter). The default task set `six` is the original six-task critic selection (`CoffeeSetupMug`,
   `OpenCabinet`, `OpenDrawer`, `PickPlaceCounterToCabinet`, `PickPlaceDrawerToCounter`, `TurnOnSinkFaucet`; the
   list removed from the critic config in commit bf1ac70). Those tasks are taken from the current 17-task dataset
   (1,381 training episodes), because the 256 px cache only exists for it. The old 6-task dataset used other episodes.
@@ -102,21 +103,30 @@ about distances: edit `metrics`, `divergence` or `plots` in the YAML and re-run 
 separate run (`latent-distances-<label>`, group `latent_analysis`, job type `latent_analysis`) with per-task and
 macro curves, a task summary table and the plots.
 
-## Cost (from counts; GPU timings come from the benchmark)
+## Cost
+
+Measured by `--stage benchmark --tasks OpenCabinet` on the GPU (frame 0, 231 episodes, the largest case):
+
+| | `cdist` | `tiled` |
+|---|---|---|
+| Time per frame | 0.30 s (89.6k pairs/s) | 0.80 s (33.1k pairs/s) |
+| Peak GPU memory | 1.52 GiB | 2.02 GiB |
+| Relative error vs float64 | 7.8e-8 | 2.8e-7 |
+
+Both pass the 1e-5 exactness limit on the GPU, so `method: auto` keeps `cdist`. Reading the 231 clips (0.54 GiB)
+took 0.077 s (6.6 GiB/s, one frame, so a sustained rate may be lower).
 
 | | six tasks | all 17 |
 |---|---|---|
 | Timesteps / observations | 283 / 37,323 | 722 / 93,547 |
 | Latents read from the cache | 82 GiB | 206 GiB |
 | Distinct pairs / element operations | 3.06 M / 3.6e12 | 7.75 M / 9.1e12 |
-| Distance matrices on disk | 24 MB | 60 MB |
-| `observations.csv` (about 580 B per row) | about 22 MB | about 54 MB |
-| Plots and comparison figures | tens of MB | tens of MB |
+| Estimated distance time (compute bound, reads overlapped) | about 35 s | about 90 s |
+| Distance matrices on disk | 23.5 MB | 59.5 MB |
+| `observations.csv` (580 to 730 B per row) | 22 to 27 MB | 54 to 68 MB |
 
-Largest frame: 233 episodes, a 1.1 GiB FP32 matrix plus a 0.5 GiB BF16 copy on the GPU (about 1.6 GiB for `cdist`,
-a few hundred MB more for tiles). On CPU a 52-episode frame took 0.30 s with `cdist` and 1.9 s tiled; a
-230-episode frame took about 21 s tiled. Reading is about 0.9 GiB/s on this machine's warm cache. Disk reads
-probably dominate on a GPU, but the benchmark measures it.
+The time estimate covers distances only. Writing the matrices, metrics, plots, comparison figures (video decoding)
+and W&B uploads add to it and were not measured.
 
 ## Reading the results
 
@@ -125,3 +135,64 @@ normalized, so scene differences can swamp outcome differences. The first single
 8 frames, not an analysis result) already showed near-chance separability, and the "nearly identical" latent pairs
 were different kitchens. Records carry `layout_id` and `style_id`, so a same-layout comparison would be the natural
 follow-up; it is not implemented here.
+
+# Token-level, robot-state and joint divergence
+
+`scripts/analyze_token_divergence.py` (config `configs/analysis/token_divergence.yaml`) asks which V-JEPA tokens and
+which robot-state dimensions differ between successful and failed GR00T rollouts of the same task at the same
+absolute frame, and when. It reads the same cache, changes no critic, checkpoint or reward, and refuses to run
+unless the job's data config has a `source_filter` (human demonstrations excluded). Training-pool episodes only.
+
+## What is computed
+
+- **Visual, per token.** The 1,536 tokens (3 cameras x 2 tubelets x 16 x 16) are analysed separately; the distance
+  between two episodes at a token is the mean over its 768 channels of `|z_i - z_j|`. A tubelet covers two of the
+  four frames of a cached clip; frames before the episode start repeat frame 0.
+- **Statistics per token and timestep.** Success-success, failure-failure and success-failure mean distances (FP64
+  aggregation), `rel_div = (SF - within) / within` with `within` the equal-weight mean of SS and FF, a leave-one-out
+  distance-discriminant AUROC and k-nearest-neighbour AUROC (k = 1, 10) with neighbour composition. That AUROC sits
+  slightly below 0.5 under the null, so compare against the saved permutation null, not 0.5.
+- **Noise floors.** Episode bootstrap (SE, CI), 1,000 whole-episode outcome-label permutations (200 for kNN) that reuse
+  the same keys at every timestep, max-|z| family-wise control per timestep and task-wide, 4 random split halves,
+  20 matched-size subsamples, and a same-layout restriction (`scene_key: layout`; layout + style leaves almost no
+  success/failure pairs). A timestep needs at least 6 successes and 6 failures (`min_per_class`).
+- **Robot state** (16-D: base position and rotation, end-effector pose relative to base, gripper; no joint angles in
+  this data): every dimension, groups, naive and scale-normalised vectors, and motion over 4, 16, 32 and 64 frames
+  (undefined before that many frames).
+- **Joint.** `d = alpha * d_visual / scale + (1 - alpha) * d_state / scale` for alpha in 0, .25, .5, .75, 1, with all
+  tokens (`complete`) and with the 64 tokens chosen on half A and evaluated on disjoint half B (`informative`).
+- **Temporal** tables: first reliable and first sustained (3 consecutive eligible timesteps) frame, peak, retention
+  and recovery per token, state channel and joint channel, plus cross-task token consistency.
+
+## Commands
+
+Stages: `benchmark`, `precision`, `visual` (GPU, reads the cache), `state`, `select`, `informative` (GPU), `joint`,
+`temporal`, `plots` (needs matplotlib); each resumes from its saved files. The default task set is the six original
+tasks; `--task-set all17` runs all of them.
+
+```bash
+A="docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --entrypoint python \
+  -v $PWD:/workspace/open-badger -w /workspace/open-badger \
+  -e PYTHONPATH=/workspace/open-badger/src:/workspace/open-badger \
+  -e HF_HOME=/workspace/open-badger/.cache/huggingface \
+  open-badger:dev scripts/analyze_token_divergence.py"
+
+$A                         # six tasks, every stage
+$A --task-set all17        # all 17 tasks
+$A --stage plots           # figures again from saved statistics
+```
+
+Output is `outputs/token_divergence/` (root-owned when written from docker): `visual/<task>/tNNNNN.npz` (per-token
+arrays at each timestep), `state/`, `selection/`, `informative/`, `joint/`, `temporal/*.csv`, `plots/`. Plots are
+skipped with an error until matplotlib is installed in the image (`./container.sh build`).
+
+## Six-task result (training-pool GR00T rollouts, about 145 episodes per task)
+
+- Single tokens are weak: token-averaged AUROC 0.49 to 0.54 against a null of about 0.48. All tokens combined reach
+  0.58 to 0.73 and beat state alone (0.58 to 0.69) in five tasks; TurnOnSinkFaucet ties.
+- Task-wide significant tokens: PickPlaceCounterToCabinet 98 (45 sustained), CoffeeSetupMug 64 (20), OpenDrawer 18
+  (0), PickPlaceDrawerToCounter 6 (1), OpenCabinet 0, TurnOnSinkFaucet 0. Sustained ones are mostly in the wrist
+  camera (`robot0_eye_in_hand`), onset around frames 96 to 160. Frames 0 to 32 are at the null.
+- Tokens chosen on one half rarely generalise to the other half. Layout and task-progress confounds are not
+  separated. The `precision` and `benchmark` stages were not saved for this run.
+

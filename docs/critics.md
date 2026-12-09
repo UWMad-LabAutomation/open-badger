@@ -102,6 +102,13 @@ Shared settings of the RoboCasa critics (`configs/data/robocasa_predictive_criti
 0.2 s, 16 actions, AdamW lr 3e-4 (betas 0.9/0.95, weight decay 0.01, clip 1.0), cosine schedule, 5 epochs.
 The penalty-600 and factorized jobs use batch 64 with 2 accumulation steps (global 128).
 
+`data.source_filter` (`sources: [rollout]`, `policy_prefixes: [gr00t]`) keeps human demonstrations out of the
+critic data: `scripts/train.py`, the sweep runner and `scripts/analyze_latent_distances.py` drop non-matching
+episodes from train, validation and test through `open_badger.data.excluded_episodes`. Remaining episodes keep
+their split assignment (`meta/critic_split.json` is not rewritten, and its q01/q99 statistics still include
+humans), and a missing or unknown `source`/`policy` raises instead of being guessed. Delete the key to train on
+every source again. Checkpoints trained before the filter (including `A_100`) saw human demonstrations.
+
 ## 6. Data pipeline (RoboCasa, 17 tasks)
 
 Source: the RoboCasa `pretrain_atomic` release, one `<Task>/lerobot` directory per task (LeRobot v2.1).
