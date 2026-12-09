@@ -1,0 +1,25 @@
+# Predictive V-JEPA Q critic on the 40-episode DROID dataset (cache latents first with scripts/cache_vjepa_latents.py).
+
+model:
+  config: ../models/vla/vjepa2.1-vitb-predictive-droid.yaml
+  strategy: full_finetune
+
+data:
+  config: ../data/droid_predictive_critic.yaml
+
+training:
+  logging:
+    every_steps: 10
+    console: true
+    tensorboard:
+      enabled: false
+      log_dir: null
+    wandb:
+      enabled: false
+      project: null
+      entity: null
+      run_name: null
+      mode: null
+      run_id: null
+      group: null
+      tags: []
