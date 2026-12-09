@@ -10,7 +10,7 @@ from open_badger.training.training import build_optimizer, load_training_config
 CAMERAS, TOKENS, EMBED, HORIZON, HISTORY = 2, 4, 16, 3, 2
 
 
-def make_config(tmp_path, **predictive):
+def make_config(tmp_path, use_actions=True, **predictive):
     stats = tmp_path / "split.json"
     stats.write_text(json.dumps({"stats": {
         "observation.state": {"q01": [0.0, -1.0, 5.0], "q99": [2.0, 1.0, 5.0]},
@@ -23,7 +23,7 @@ def make_config(tmp_path, **predictive):
         "value": {"num_bins": 201, "step_penalty": 1.0, "failure_penalty": 600.0,
                   "max_episode_length": 1200, "head_hidden_dim": 32},
         "input": {"image_size": [32, 32], "patch_size": 16, "tubelet_size": 2, "embed_dim": EMBED,
-                  "task_names": ["A", "B"]},
+                  "task_names": ["A", "B"], "use_actions": use_actions},
         "predictive": {"width": 32, "depth": 2, "heads": 4, "ffn_dim": 64, "num_latents": 8,
                        "dropout": 0.1, "loss_weight": 0.1, **predictive},
         "finetuning": {"selected_strategy": "full_finetune", "optimizer": {"learning_rate": 3e-4},
@@ -52,9 +52,9 @@ def make_batch(size=4, seed=0):
 
 @pytest.fixture
 def critic(tmp_path):
-    def make(**predictive):
+    def make(use_actions=True, **predictive):
         torch.manual_seed(0)
-        return ModelRegistry.build_from_config(make_config(tmp_path, **predictive))
+        return ModelRegistry.build_from_config(make_config(tmp_path, use_actions, **predictive))
 
     return make
 
@@ -176,3 +176,26 @@ def test_shipped_configs_compose():
     assert data_config["sampling"]["observation_history_spacing_seconds"] == 0.2
     assert model_config["input"]["image_size"] == [384, 384]
     assert model_config["predictive"]["loss_weight"] == 10.0
+
+
+def test_q_ignores_actions_when_they_are_not_an_input(critic):
+    model = critic(use_actions=False).eval()
+    batch = make_batch()
+    assert not any("action" in name for name, _ in model.named_parameters())
+    assert "action_q01" not in model.state_dict()
+    changed = dict(batch, action=batch["action"] + 3.0)
+    assert torch.equal(logits(model, changed), logits(model, batch))
+    outputs = model(model.preprocess_batch(batch))
+    assert outputs["logits"].shape == (4, 201)
+    assert outputs["predicted_future"].shape == batch["future_latents"].shape
+
+
+def test_value_only_critic_trains_and_round_trips(critic):
+    model = critic(use_actions=False, dropout=0.0).train()
+    model.training_step(make_batch())["loss"].backward()
+    assert model.get_parameter("blocks.0.cross_attn.q.weight").grad.abs().sum() > 0
+    name, tensors = model.training_checkpoint_artifact()
+    restored = critic(use_actions=False)
+    restored.load_training_checkpoint_artifact(name, tensors)
+    with pytest.raises(ValueError):
+        critic(use_actions=True).load_training_checkpoint_artifact(name, tensors)

@@ -48,6 +48,8 @@ input:
   patch_size: 16
   tubelet_size: 2
   embed_dim: 768
+  # false drops the action tokens, so Q depends on observations, state history and task only.
+  use_actions: true
   task_names: [CoffeeSetupMug, OpenCabinet, OpenDrawer, PickPlaceCounterToCabinet,
                PickPlaceDrawerToCounter, TurnOnSinkFaucet]
 

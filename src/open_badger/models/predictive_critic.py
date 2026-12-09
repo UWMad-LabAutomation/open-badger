@@ -111,6 +111,7 @@ class VJEPAPredictiveQCritic(ValueCritic):
         if not self.task_names or not self.image_keys:
             raise ValueError(f"{type(self).__name__} needs input.task_names and data.features.image_keys.")
         state_dim, action_dim = int(features["state_dim"]), int(features["action_dim"])
+        self.use_actions = bool(input_config.get("use_actions", True))
         self.history_steps = int(sampling.get("observation_history_steps", 1))
         self.horizon = int(sampling.get("action_horizon", 0))
         tubelet = int(input_config.get("tubelet_size", 2))
@@ -139,8 +140,9 @@ class VJEPAPredictiveQCritic(ValueCritic):
         )
         self.state_proj = nn.Linear(state_dim, width)
         self.state_pos = _table(self.history_steps, width)
-        self.action_proj = nn.Linear(action_dim, width)
-        self.action_pos = _table(self.horizon, width)
+        if self.use_actions:
+            self.action_proj = nn.Linear(action_dim, width)
+            self.action_pos = _table(self.horizon, width)
         self.task_embed = nn.Embedding(len(self.task_names), width)
         self.latents = _table(int(predictive.get("num_latents", 128)), width)
         self.readout = _table(1, width)
@@ -163,6 +165,8 @@ class VJEPAPredictiveQCritic(ValueCritic):
 
         stats = self._load_stats(data_config)
         for key, name in (("observation.state", "state"), ("action", "action")):
+            if name == "action" and not self.use_actions:
+                continue
             self.register_buffer(f"{name}_q01", torch.tensor(stats[key]["q01"], dtype=torch.float32))
             self.register_buffer(f"{name}_q99", torch.tensor(stats[key]["q99"], dtype=torch.float32))
         self.to(device=self.device, dtype=self.dtype)
@@ -199,16 +203,19 @@ class VJEPAPredictiveQCritic(ValueCritic):
         if latents.ndim != 4 or tuple(latents.shape[1:]) != expected:
             raise ValueError(f"latents must be [batch, {', '.join(map(str, expected))}], got {tuple(latents.shape)}.")
         state = batch["observation.state"].to(self.device, torch.float32)
-        action = batch["action"].to(self.device, torch.float32)
-        if state.shape[1] != self.history_steps or action.shape[1] != self.horizon:
-            raise ValueError("State history or action horizon does not match data.sampling.")
+        if state.shape[1] != self.history_steps:
+            raise ValueError("State history does not match data.sampling.")
         inputs = {
             "latents": latents,
             "state": self._normalize(state, self.state_q01, self.state_q99),
-            "action": self._normalize(action, self.action_q01, self.action_q99),
-            "action_is_pad": batch["action_is_pad"].to(self.device, torch.bool),
             "task_id": batch["task_id"].to(self.device, torch.long).reshape(-1),
         }
+        if self.use_actions:
+            action = batch["action"].to(self.device, torch.float32)
+            if action.shape[1] != self.horizon:
+                raise ValueError("Action horizon does not match data.sampling.")
+            inputs["action"] = self._normalize(action, self.action_q01, self.action_q99)
+            inputs["action_is_pad"] = batch["action_is_pad"].to(self.device, torch.bool)
         if "future_latents" in batch:
             inputs["future_latents"] = batch["future_latents"].to(self.device)
             inputs["future_valid"] = batch["future_valid"].to(self.device, torch.bool).reshape(-1)
@@ -220,18 +227,18 @@ class VJEPAPredictiveQCritic(ValueCritic):
         types = self.type_embed
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=latents.is_cuda):
             visual = self.visual_proj(latents.flatten(1, 2).float()) + self._positions(self.visual_pos)
-            tokens = torch.cat(
-                [
-                    (self.latents + types[LATENT]).expand(batch, -1, -1),
-                    (self.readout + types[READOUT]).expand(batch, -1, -1),
-                    (self.task_embed(inputs["task_id"]) + types[TASK])[:, None],
-                    self.state_proj(inputs["state"]) + self.state_pos + types[STATE],
-                    self.action_proj(inputs["action"]) + self.action_pos + types[ACTION],
-                ],
-                dim=1,
-            )
+            parts = [
+                (self.latents + types[LATENT]).expand(batch, -1, -1),
+                (self.readout + types[READOUT]).expand(batch, -1, -1),
+                (self.task_embed(inputs["task_id"]) + types[TASK])[:, None],
+                self.state_proj(inputs["state"]) + self.state_pos + types[STATE],
+            ]
+            if self.use_actions:
+                parts.append(self.action_proj(inputs["action"]) + self.action_pos + types[ACTION])
+            tokens = torch.cat(parts, dim=1)
             keep = torch.ones(tokens.shape[:2], dtype=torch.bool, device=tokens.device)
-            keep[:, -self.horizon :] = ~inputs["action_is_pad"]
+            if self.use_actions:
+                keep[:, -self.horizon :] = ~inputs["action_is_pad"]
             for block in self.blocks:
                 tokens = block(tokens, visual, keep)
             shared = self.final_norm(tokens)
