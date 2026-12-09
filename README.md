@@ -14,6 +14,7 @@ more developed one).
 | Status, results and open questions of the value critics | [docs/critics.md](docs/critics.md) |
 | Return conventions, models, configs, data pipeline, run and evaluation commands, metric glossary, gotchas | [docs/critics.md](docs/critics.md) |
 | Running the dataset-size and task-diversity critic sweeps | [docs/critics.md](docs/critics.md#13-scaling-sweeps) |
+| Pairwise V-JEPA latent distance analysis of successful versus failed trajectories | [docs/latent_analysis.md](docs/latent_analysis.md) |
 | Robot data collection (YAM) | [docs/collection.md](docs/collection.md) |
 | MolmoAct2 SFT, container, cloud jobs | this README |
 
@@ -393,6 +394,7 @@ configs/
 ├── data/                Dataset, sampling and DataLoader settings
 ├── training/            One YAML per job
 ├── sweeps/              Sequential experiment sweeps (scripts/run_sweep.py)
+├── analysis/            Latent distance analysis config (scripts/analyze_latent_distances.py)
 ├── launch/              Cloud launch settings
 └── collection/, distributed/   Data collection and (unused) distributed settings
 scripts/                 Train, dataset preparation, latent caching, critic evaluation, cloud jobs
@@ -403,7 +405,7 @@ src/open_badger/
 ├── models/              Registry, MolmoAct2 adapter, value critics, predictive and factorized V-JEPA critics
 └── training/            DataLoader composition, training loop, checkpointing, critic evaluation math
 tests/                   Data, model, training and evaluation contract tests (CPU)
-docs/                    critics.md (critic status and runbook), collection.md
+docs/                    critics.md (critic status and runbook), latent_analysis.md, collection.md
 tools/docker/            CUDA development container
 ```
 

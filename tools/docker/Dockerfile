@@ -75,7 +75,7 @@ COPY configs/ ./configs/
 RUN python3 -m pip install --upgrade pip setuptools \
     && python3 -m pip install \
         --extra-index-url https://download.pytorch.org/whl/cu128 \
-        -e ".[dev,training,model,data,lora,logging]"
+        -e ".[dev,training,model,data,lora,logging,analysis]"
 
 # TorchCodec's FFmpeg 6 decoder needs the FFmpeg and shared Python libraries.
 RUN apt-get update \
