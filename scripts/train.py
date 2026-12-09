@@ -252,9 +252,51 @@ def _apply_gradient_checkpointing_override(
     model_config["finetuning"] = finetuning
 
 
+# Validation losses worth reading at a glance; the predictive critics report some of these.
+HEADLINE_VALIDATION_LOSSES = ("loss_total", "loss_q", "loss_pred", "loss_duration", "loss_outcome")
+
+
+def _file_validation_metrics(metrics: Mapping[str, float]) -> dict[str, float]:
+    """Keep the headline validation losses under ``val/``; file the rest where W&B keeps them out of the way.
+
+    Other pooled metrics go to ``val_metrics/`` and per-group ones to ``val_groups/``. Metrics from
+    models that report none of the headline losses are left as they are.
+    """
+    if not any(f"val/{name}" in metrics for name in HEADLINE_VALIDATION_LOSSES):
+        return dict(metrics)
+    filed: dict[str, float] = {}
+    for key, value in metrics.items():
+        rest = key.removeprefix("val/")
+        if rest == key:
+            filed[key] = value
+        elif "/" in rest:
+            filed[f"val_groups/{rest}"] = value
+        elif rest in HEADLINE_VALIDATION_LOSSES:
+            filed[key] = value
+        else:
+            filed[f"val_metrics/{rest}"] = value
+    return filed
+
+
+class _ValidationFilingLogger:
+    """Wraps the experiment logger so validation metrics are filed by importance."""
+
+    def __init__(self, logger: ExperimentLogger) -> None:
+        self.logger = logger
+
+    def log_metrics(self, metrics: Mapping[str, float], *, step: int) -> None:
+        self.logger.log_metrics(_file_validation_metrics(metrics), step=step)
+
+    def close(self) -> None:
+        self.logger.close()
+
+
 def _prepare_training_data(
-    args: argparse.Namespace,
+    args: argparse.Namespace, held_out: str = "valid"
 ) -> tuple[dict[str, Any], dict[str, Any], Dataset, DatasetMetadata, dict[str, Dataset]]:
+    """Datasets for a run; ``held_out="test"`` returns the fixed test episodes as the held-out groups."""
+    if held_out not in ("valid", "test"):
+        raise ValueError("held_out must be 'valid' or 'test'.")
     model_config, data_config = load_training_config(
         args.config, strategy=args.strategy, data_config_path=args.data_config
     )
@@ -310,8 +352,17 @@ def _prepare_training_data(
         )
     candidates = sorted(full.episodes if full.episodes is not None else range(full.meta.total_episodes))
     test_episodes = set(_test_episodes(data_config))
+    all_candidates = candidates
     candidates = [e for e in candidates if e not in test_episodes]
-    validation_episodes = _split_validation(data_config, candidates, outcomes, records)
+    if held_out == "test":
+        if not test_episodes:
+            raise ValueError("data.split.path lists no test episodes.")
+        test_validation = {**(data_config.get("validation") or {}), "episodes": sorted(test_episodes)}
+        validation_episodes = _split_validation(
+            {**data_config, "validation": test_validation}, all_candidates, outcomes, records
+        )
+    else:
+        validation_episodes = _split_validation(data_config, candidates, outcomes, records)
     latent_options = _latent_options(data_config, model_config, full) if data_config.get("latents") else None
 
     def wrap(dataset: Any) -> Dataset:
@@ -736,6 +787,9 @@ def _run_training(
     )
     validate = None
     validate_every = int((model_training.get("validation", {}) or {}).get("every_steps") or 0)
+    best_metric = (model_training.get("checkpointing", {}) or {}).get("best_metric")
+    if best_metric and not (validation_sets and validate_every > 0):
+        raise ValueError("training.checkpointing.best_metric needs validation sets and validation.every_steps.")
     if validation_sets and validate_every > 0:
         device = model_config.get("runtime", {}).get("device")
         loader_config = {
@@ -756,6 +810,20 @@ def _run_training(
                 f"{name}={len(d)}" for name, d in validation_sets.items()
             )
         )
+    after_validate = None
+    if best_metric:
+        best_value = checkpoint_manager.snapshot_metrics("best").get(best_metric, math.inf)
+
+        def after_validate(step: int, metrics: Mapping[str, float]) -> None:
+            nonlocal best_value
+            if best_metric not in metrics:
+                raise KeyError(f"best_metric {best_metric!r} is not a validation metric.")
+            value = float(metrics[best_metric])
+            if value < best_value:
+                best_value = value
+                checkpoint_manager.save_snapshot("best", model, step=step, metrics={best_metric: value})
+                print(f"New best {best_metric}={value:.4f} at update {step}.")
+
     try:
         result = train(
             model,
@@ -768,7 +836,7 @@ def _run_training(
             max_grad_norm=optimizer_config.get("grad_clip_norm"),
             device=model_config.get("runtime", {}).get("device"),
             log_every_steps=log_every_steps,
-            metric_logger=logger,
+            metric_logger=_ValidationFilingLogger(logger),
             start_step=start_update,
             checkpoint_every_steps=save_every_steps,
             checkpoint_callback=lambda update: checkpoint_manager.save(
@@ -778,7 +846,10 @@ def _run_training(
             validate=validate,
             validate_every_steps=validate_every if validate else None,
             lr_schedule=lr_schedule,
+            after_validate=after_validate,
         )
+        if best_metric:
+            checkpoint_manager.save_snapshot("final", model, step=result.steps)
     finally:
         logger.close()
     print(f"Training complete: updates={result.steps}, loss={result.loss:.6f}")

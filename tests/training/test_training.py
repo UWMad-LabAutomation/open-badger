@@ -15,7 +15,7 @@ from open_badger.training.training import (
     train,
 )
 from open_badger.training.checkpointing import TrainingCheckpointManager
-from scripts.train import _apply_gradient_checkpointing_override, _build_parser
+from scripts.train import _apply_gradient_checkpointing_override, _build_parser, _file_validation_metrics
 
 
 class ToyModel(torch.nn.Module):
@@ -434,6 +434,23 @@ def test_action_expert_only_is_independent_of_full_finetune_method():
     model_config["finetuning"]["action_expert_only"] = True
     assert model_config["finetuning"]["selected_strategy"] == "full_finetune"
     assert model_config["finetuning"]["action_expert_only"] is True
+
+
+def test_validation_metrics_are_filed_so_the_headline_losses_stand_alone():
+    metrics = {
+        "train/loss": 1.0,
+        "val/loss": 2.0, "val/loss_total": 3.0, "val/loss_q": 4.0, "val/loss_pred": 5.0,
+        "val/expected_return_mae": 6.0, "val/loss_pred_weighted": 7.0,
+        "val/OpenDrawer/success/loss_q": 8.0,
+    }
+    assert _file_validation_metrics(metrics) == {
+        "train/loss": 1.0,
+        "val_metrics/loss": 2.0, "val/loss_total": 3.0, "val/loss_q": 4.0, "val/loss_pred": 5.0,
+        "val_metrics/expected_return_mae": 6.0, "val_metrics/loss_pred_weighted": 7.0,
+        "val_groups/OpenDrawer/success/loss_q": 8.0,
+    }
+    plain = {"val/loss": 2.0, "val/accuracy": 0.5, "val/success/loss": 1.0}
+    assert _file_validation_metrics(plain) == plain
 
 
 def test_gradient_checkpointing_cli_override_targets_selected_strategy():
