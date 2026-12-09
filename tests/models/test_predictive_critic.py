@@ -174,7 +174,8 @@ def test_shipped_configs_compose():
     assert model_config["model"]["name"] == "vjepa_predictive_q_critic"
     assert data_config["sampling"]["observation_history_steps"] == 4
     assert data_config["sampling"]["observation_history_spacing_seconds"] == 0.2
-    assert model_config["input"]["image_size"] == [384, 384]
+    assert model_config["input"]["image_size"] == [256, 256]
+    assert len(model_config["input"]["task_names"]) == 17
     assert model_config["predictive"]["loss_weight"] == 10.0
 
 
