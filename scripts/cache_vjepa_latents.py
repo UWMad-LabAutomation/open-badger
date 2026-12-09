@@ -122,14 +122,16 @@ def main() -> None:
     done = 0
     started = perf_counter()
     for batch in loader:
-        clips = torch.stack([batch[key] for key in image_keys], dim=1)  # [B, cameras, T, 3, H, W]
-        if clips.ndim == 5:
-            clips = clips.unsqueeze(2)
-        size = clips.shape[0]
-        latents = encode_clips(encoder, clips.flatten(0, 1).to(device), image_size)
-        if tuple(latents.shape[1:]) != (tokens, encoder.embed_dim):
-            raise RuntimeError(f"Encoder returned {tuple(latents.shape)}, expected [*, {tokens}, {encoder.embed_dim}].")
-        pending.extend(latents.view(size, len(image_keys), tokens, -1).to(torch.bfloat16).cpu())
+        per_camera = []
+        for key in image_keys:
+            clips = batch[key].to(device)
+            if clips.ndim == 4:
+                clips = clips.unsqueeze(1)
+            per_camera.append(encode_clips(encoder, clips, image_size))
+        latents = torch.stack(per_camera, dim=1)  # [B, cameras, tokens, embed_dim]
+        if tuple(latents.shape[2:]) != (tokens, encoder.embed_dim):
+            raise RuntimeError(f"Encoder returned {tuple(latents.shape)}, expected [*, *, {tokens}, {encoder.embed_dim}].")
+        pending.extend(latents.to(torch.bfloat16).cpu())
         while episode is not None and len(pending) >= len(frames):
             cache.write_episode(episode, torch.stack(pending[: len(frames)]))
             pending = pending[len(frames) :]
