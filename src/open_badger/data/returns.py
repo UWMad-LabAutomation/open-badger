@@ -83,6 +83,29 @@ def episode_returns(length: int, success: bool, config: ReturnConfig) -> torch.T
     return returns.to(torch.float32)
 
 
+def ground_truth_return(
+    steps_remaining: Any, success: Any, failure_penalty: float, step_penalty: float = 1.0
+) -> torch.Tensor:
+    """Return implied by the steps left in the episode for any failure penalty."""
+    steps = torch.as_tensor(steps_remaining, dtype=torch.float64)
+    failed = ~torch.as_tensor(success, dtype=torch.bool)
+    return (-step_penalty * steps - failure_penalty * failed).to(torch.float32)
+
+
+def reconstruct_return(
+    duration_return: Any, failure_probability: Any, failure_penalty: float, *, hard: bool = False
+) -> torch.Tensor:
+    """``Q = E[-step_penalty * remaining steps] - C * P(failure)``, or with ``P >= 0.5`` when ``hard``.
+
+    ``duration_return`` is the expectation of the (non-positive) duration return, so the penalty
+    only enters here and never touches a model's targets or weights.
+    """
+    duration = torch.as_tensor(duration_return)
+    probability = torch.as_tensor(failure_probability, device=duration.device).to(duration.dtype)
+    penalized = (probability >= 0.5).to(duration.dtype) if hard else probability
+    return duration - failure_penalty * penalized
+
+
 def returns_to_classes(returns: Any, config: ReturnConfig) -> torch.Tensor:
     """Map returns to bin indices in ``[0, num_bins - 1]`` (0 = return of zero)."""
     values = torch.as_tensor(returns, dtype=torch.float64)

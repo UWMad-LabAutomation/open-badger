@@ -188,6 +188,14 @@ class LatentWindowDataset(ReturnLabeledDataset):
     def __len__(self) -> int:
         return len(self._anchors)
 
+    def action_chunk(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, int, int]:
+        """``(actions, is_pad, task_id, episode)`` of an anchor, without reading any latents."""
+        episode, t = self._anchors[idx]
+        start, length, _, task_id = self._episodes[episode]
+        steps = t + np.arange(self.horizon)
+        rows = start + np.minimum(steps, length - 1)
+        return torch.from_numpy(self._action[rows]), torch.from_numpy(steps > length - 1), task_id, episode
+
     def __getitem__(self, idx: int) -> dict[str, Any]:
         episode, t = self._anchors[idx]
         start, length, frames, task_id = self._episodes[episode]
@@ -196,18 +204,19 @@ class LatentWindowDataset(ReturnLabeledDataset):
             start + max(0, t - k * self.history_stride)
             for k in range(self.history_steps - 1, -1, -1)
         ]
-        steps = t + np.arange(self.horizon)
-        rows = start + np.minimum(steps, length - 1)
+        action, action_is_pad, _, _ = self.action_chunk(idx)
         latents = self.cache.read(episode, t, frames)
         item = {
             "observation.state": torch.from_numpy(self._state[history]),
-            "action": torch.from_numpy(self._action[rows]),
-            "action_is_pad": torch.from_numpy(steps > length - 1),
+            "action": action,
+            "action_is_pad": action_is_pad,
             "latents": latents,
             "task_id": torch.tensor(task_id),
             "success": self._success[frame],
             "return": self._returns[frame],
             "return_class": self._classes[frame],
+            "steps_remaining": torch.tensor(float(length - 1 - t)),
+            "episode_length": torch.tensor(length),
             "index": torch.tensor(frame),
             "episode_index": torch.tensor(episode),
             "frame_index": torch.tensor(t),
