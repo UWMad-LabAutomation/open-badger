@@ -10,6 +10,12 @@ source:
   video_backend: null
   download_videos: true
 
+# Only autonomous GR00T rollouts: human demonstrations are removed from training, validation and
+# test. Episodes without a known source and policy raise. Remove this block to include humans.
+source_filter:
+  sources: [rollout]
+  policy_prefixes: [gr00t]
+
 # Fixed test episodes and train-only q01/q99 (scripts/prepare_critic_split.py).
 split:
   path: datasets/robocasa-atomic-17/meta/critic_split.json

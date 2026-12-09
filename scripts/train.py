@@ -21,6 +21,7 @@ from open_badger.data import (
     ReturnConfig,
     ReturnLabeledDataset,
     effective_episode_lengths,
+    excluded_episodes,
     load_episode_records,
     observation_history_stride,
     open_lerobot_dataset,
@@ -352,6 +353,18 @@ def _prepare_training_data(
         )
     candidates = sorted(full.episodes if full.episodes is not None else range(full.meta.total_episodes))
     test_episodes = set(_test_episodes(data_config))
+    source_filter = data_config.get("source_filter")
+    excluded: set[int] = set()
+    if source_filter:
+        if records is None:
+            raise ValueError("data.source_filter needs episode outcomes (value critics).")
+        excluded = excluded_episodes(records, source_filter, [*candidates, *test_episodes])
+        candidates = [e for e in candidates if e not in excluded]
+        test_episodes -= excluded
+        labeled = {e: n for e, n in labeled.items() if e not in excluded}
+        return_config = ReturnConfig.from_mapping(
+            value_config, longest_episode=max(labeled.values())
+        )
     all_candidates = candidates
     candidates = [e for e in candidates if e not in test_episodes]
     if held_out == "test":
@@ -379,7 +392,7 @@ def _prepare_training_data(
 
     train_raw = full
     validation_sets: dict[str, Dataset] = {}
-    if validation_episodes or test_episodes:
+    if validation_episodes or test_episodes or excluded:
         held_out = {e for episodes in validation_episodes.values() for e in episodes}
         data_config["source"]["episodes"] = [e for e in candidates if e not in held_out]
         train_raw = open_lerobot_dataset(data_config)

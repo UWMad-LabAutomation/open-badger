@@ -28,6 +28,7 @@ from typing import Any
 
 import yaml
 
+from open_badger.data.provenance import excluded_episodes
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records
 from open_badger.training.training import _deep_merge, load_training_config
 
@@ -229,11 +230,14 @@ class _Context:
         self.test_episodes = {int(e) for e in split["test_episodes"]}
         self.anchor_stride = int(data_config["latents"]["anchor_stride"])
         self.tasks = sorted({str(r["task"]) for r in self.records.values()})
+        excluded = excluded_episodes(self.records, data_config.get("source_filter"), self.records)
         self.train_pool = sorted(
-            e for e, r in self.records.items() if r["split"] == "train" and e not in self.test_episodes
+            e for e, r in self.records.items()
+            if r["split"] == "train" and e not in self.test_episodes and e not in excluded
         )
         self.valid_pool = sorted(
-            e for e, r in self.records.items() if r["split"] == "valid" and e not in self.test_episodes
+            e for e, r in self.records.items()
+            if r["split"] == "valid" and e not in self.test_episodes and e not in excluded
         )
         if not self.train_pool or not self.valid_pool:
             raise ValueError("The outcomes file needs train and valid split episodes.")

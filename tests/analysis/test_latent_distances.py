@@ -183,7 +183,8 @@ def fake_repo(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
             length = 70 + 5 * n if not success else 40 + 3 * n
             first = length - 3 if success else None
             episodes[str(index)] = {"success": success, "first_success_frame": first, "length": length + (3 if success else 0),
-                                    "split": split, "task": task}
+                                    "split": split, "task": task,
+                                    "source": "rollout", "policy": "gr00tFMPretrainAll"}
             labeled = first + 1 if success else length
             frames = clip_end_frames(labeled, 16, 16)
             center = np.where(success, 0.0, 1.0)
@@ -317,3 +318,10 @@ def test_shipped_config_selects_the_original_six_tasks():
         "PickPlaceDrawerToCounter", "TurnOnSinkFaucet",
     ]
     assert config["task_sets"]["all17"] == "all"
+
+
+def test_cuda_is_initialized_or_reported_missing_before_any_memory_statistics(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with pytest.raises(RuntimeError, match="CUDA is not available"):
+        script.prepare_device(torch.device("cuda:0"))
+    script.prepare_device(torch.device("cpu"))

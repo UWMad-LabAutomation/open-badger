@@ -49,6 +49,8 @@ def make_repo(tmp_path: Path, per_task: int = 24) -> Path:
                 "length": length,
                 "split": split,
                 "task": task,
+                "source": "human" if n % 5 == 4 else "rollout",
+                "policy": "human" if n % 5 == 4 else "gr00tFMPretrainAll",
             }
             if split == "train" and n >= per_task - 3:
                 test.append(index)
@@ -123,15 +125,24 @@ def test_splits_never_overlap_and_exclude_the_test_split(plan, tmp_path):
         assert not ((set(e.train_episodes) | set(e.validation_episodes)) & test)
 
 
+def test_source_filter_keeps_human_demonstrations_out_of_every_split(plan, tmp_path):
+    root = tmp_path / "repo"
+    episodes = json.loads((root / "datasets/robocasa-atomic-17/meta/episode_outcomes.json").read_text())["episodes"]
+    humans = {int(k) for k, r in episodes.items() if r["source"] == "human"}
+    assert humans
+    for e in plan.experiments:
+        assert not ((set(e.train_episodes) | set(e.validation_episodes)) & humans)
+
+
 def test_task_diversity_sweep_fixes_episodes_and_the_core_validation_set(plan, tmp_path):
     experiments = [e for e in plan.experiments if e.sweep == "B"]
     assert [len(e.tasks) for e in experiments] == [3, 6, 9, 12, 17]
     assert len({len(e.train_episodes) for e in experiments}) == 1
     assert len({tuple(e.validation_episodes) for e in experiments}) == 1
     assert all(set(CORE) <= set(e.tasks) for e in experiments)
-    # 24 episodes per task, 4 valid and 3 test leave 17 training episodes each: 3 core tasks give 51.
-    assert len(experiments[0].train_episodes) == 51
-    assert experiments[0].per_task_train_episodes == {t: 17 for t in sorted(CORE)}
+    # 24 episodes per task, 4 valid and 3 test leave 17 training episodes each, 13 of them rollouts: 3 core tasks give 39.
+    assert len(experiments[0].train_episodes) == 39
+    assert experiments[0].per_task_train_episodes == {t: 13 for t in sorted(CORE)}
     task_sets = [set(e.tasks) for e in experiments]
     assert all(a < b for a, b in zip(task_sets, task_sets[1:]))
     records = sweeps.load_episode_records(
@@ -277,7 +288,7 @@ def test_single_experiment_run_and_consolidated_results(repo, monkeypatch):
     assert row["final_expected_bucket_error"] == pytest.approx(23.1)
     assert row["final_loss_q"] == 3.0 and row["final_loss_pred"] == 0.4
     assert row["optimizer_updates"] == row["planned_updates"]
-    assert row["train_episodes"] == 51 and row["train_anchors"] > 0 and row["validation_anchors"] > 0
+    assert row["train_episodes"] == 39 and row["train_anchors"] > 0 and row["validation_anchors"] > 0
     with (output / "results.csv").open() as handle:
         table = list(csv.DictReader(handle))
     assert len(table) == 10 and {r["id"] for r in table} >= {"A_6p25", "B_t17"}

@@ -19,6 +19,7 @@ from .returns import (
     selected_episode_lengths,
     split_validation_episodes,
 )
+from .provenance import excluded_episodes
 from .schema import DatasetMetadata, FeatureMetadata
 
 __all__ = [
@@ -35,6 +36,7 @@ __all__ = [
     "clip_end_frames",
     "effective_episode_lengths",
     "episode_returns",
+    "excluded_episodes",
     "load_episode_outcomes",
     "load_episode_records",
     "observation_history_stride",

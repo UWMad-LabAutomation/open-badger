@@ -43,6 +43,7 @@ from open_badger.analysis.metrics import MetricConfig, observation_metrics  # no
 from open_badger.analysis.pipeline import macro_timesteps, task_tables  # noqa: E402
 from open_badger.data.lerobot import observation_history_stride  # noqa: E402
 from open_badger.data.latents import LatentCache  # noqa: E402
+from open_badger.data.provenance import excluded_episodes  # noqa: E402
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records  # noqa: E402
 from open_badger.training.training import load_training_config  # noqa: E402
 
@@ -60,8 +61,9 @@ class Setup:
         self.records = load_episode_records(self.resolve(outcomes_path))
         split = json.loads(self.resolve(self.data_config["split"]["path"]).read_text(encoding="utf-8"))
         test = {int(e) for e in split["test_episodes"]}
+        excluded = excluded_episodes(self.records, self.data_config.get("source_filter"), self.records)
         self.training_pool = sorted(
-            e for e, r in self.records.items() if r["split"] == "train" and e not in test
+            e for e, r in self.records.items() if r["split"] == "train" and e not in test and e not in excluded
         )
         dataset_tasks = sorted({str(r["task"]) for r in self.records.values()})
         self.label, tasks = self._select_tasks(config, args, dataset_tasks)
@@ -174,6 +176,19 @@ def run_distances(setup: Setup, device: torch.device) -> None:
             if device.type == "cuda":
                 print(f"[{plan.task}] peak GPU memory {torch.cuda.max_memory_allocated(device) / 2**30:.2f} GiB", flush=True)
                 torch.cuda.empty_cache()
+
+
+def prepare_device(device: torch.device) -> None:
+    """Initialize CUDA before any memory statistics are queried or reset."""
+    if device.type != "cuda":
+        return
+    if not torch.cuda.is_available():
+        raise RuntimeError(
+            f"distance.device is {device} but CUDA is not available in this process "
+            "(check docker's --runtime=nvidia, or pass --device cpu)."
+        )
+    torch.cuda.init()
+    torch.zeros(1, device=device)
 
 
 def _sync(device: torch.device) -> None:
@@ -400,6 +415,7 @@ def main(argv: list[str] | None = None) -> int:
         config["distance"]["method"] = args.method
     setup = Setup(config, args)
     device = torch.device(config["distance"]["device"])
+    prepare_device(device)
     print(f"Task set {setup.label!r}: {[p.task for p in setup.plans]}; "
           f"{sum(len(p.episodes) for p in setup.plans)} training episodes; d={setup.num_elements}")
     if args.stage == "benchmark":

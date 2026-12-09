@@ -427,3 +427,56 @@ def test_robocasa_data_config_composes_with_every_critic_job():
         assert data_config["validation"]["split"] == "valid"
         assert len(data_config["features"]["image_keys"]) == 3
         assert model_config["value"]["max_episode_length"] >= 1050
+
+
+def prepare_with_source_filter(tmp_path, synthetic_lerobot_root, records, source_filter):
+    outcomes_path = synthetic_lerobot_root / OUTCOMES_RELATIVE_PATH
+    outcomes_path.parent.mkdir(parents=True, exist_ok=True)
+    outcomes_path.write_text(json.dumps({"episodes": {str(k): v for k, v in records.items()}}))
+    data = {
+        "source": {"backend": "local", "dataset_id": "test/synthetic", "root": str(synthetic_lerobot_root)},
+        "features": {"image_keys": []}, "sampling": {"action_horizon": 0},
+        "loader": {"batch_size": 2, "num_workers": 0}, "validation": {"split": "valid"},
+        "source_filter": source_filter,
+    }
+    (tmp_path / "data.yaml").write_text(json.dumps(data))
+    (tmp_path / "job.yaml").write_text(json.dumps({
+        "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml")},
+        "data": {"config": "unused.yaml"},
+    }))
+    args = train_script._build_parser().parse_args(
+        ["--config", str(tmp_path / "job.yaml"), "--data-config", str(tmp_path / "data.yaml")]
+    )
+    return train_script._prepare_training_data(args)
+
+
+SOURCE_FILTER = {"sources": ["rollout"], "policy_prefixes": ["gr00t"]}
+
+
+def test_source_filter_removes_humans_from_training_and_validation(tmp_path, synthetic_lerobot_root):
+    rollout = {"source": "rollout", "policy": "gr00tFMPretrainAll"}
+    human = {"source": "human", "policy": "human"}
+    records = {
+        0: {"success": True, "split": "valid", **human},
+        1: {"success": True, "split": "train", **rollout},
+        2: {"success": False, "split": "valid", **rollout},
+    }
+
+    _, data_config, train_set, _, validation_sets = prepare_with_source_filter(
+        tmp_path, synthetic_lerobot_root, records, SOURCE_FILTER
+    )
+
+    assert data_config["validation"]["resolved_episodes"] == {"failure": [2]}
+    assert data_config["source"]["episodes"] == [1]
+    assert set(validation_sets) == {"failure"}
+    assert {train_set[i]["episode_index"].item() for i in range(len(train_set))} == {1}
+
+
+def test_source_filter_fails_on_unknown_provenance(tmp_path, synthetic_lerobot_root):
+    records = {
+        0: {"success": True, "split": "train", "source": "rollout", "policy": "gr00tFMPretrainAll"},
+        1: {"success": True, "split": "train"},
+        2: {"success": False, "split": "valid", "source": "rollout", "policy": "gr00tFMPretrainAll"},
+    }
+    with pytest.raises(ValueError, match="no known source and policy"):
+        prepare_with_source_filter(tmp_path, synthetic_lerobot_root, records, SOURCE_FILTER)
