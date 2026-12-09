@@ -191,6 +191,39 @@ def test_droid_job_overrides_the_shared_predictive_variant():
     assert model_config["predictive"]["loss_weight"] == 10.0
 
 
+def test_normalized_return_mae_is_the_mae_over_the_mean_absolute_return(critic):
+    metrics = critic().eval().training_step(make_batch())["metrics"]
+    assert metrics["normalized_return_mae"] == pytest.approx(metrics["expected_return_mae"] / 787.5, rel=1e-5)
+
+
+def test_penalty_600_job_is_the_17_task_q_critic_with_only_the_intended_changes():
+    import copy
+
+    from open_badger.data.returns import ReturnConfig, classes_to_returns, episode_returns, returns_to_classes
+
+    root = Path(__file__).resolve().parents[2] / "configs/training"
+    job, _ = load_training_config(root / "train_vjepa_predictive_critic_penalty600.yaml")
+    expected, _ = load_training_config(root / "train_vjepa_predictive_critic.yaml")
+    expected = copy.deepcopy(expected)
+    expected["value"].update(failure_penalty=600.0, max_episode_length=1050)
+    expected["training"]["gradient_accumulation_steps"] = 2
+    expected["training"]["checkpointing"].update(save_every_steps=125, keep_last_n=30)
+    expected["training"]["validation"]["every_steps"] = 125
+    expected["training"]["logging"]["every_steps"] = 3
+    expected["predictive"]["gradient_diagnostics_every"] = 25
+    expected["finetuning"]["scheduler"]["warmup_steps"] = 180
+    expected["data"]["loader"]["batch_size"] = 64
+    assert job == expected
+    assert job["model"]["name"] == "vjepa_predictive_q_critic" and job["predictive"]["loss_weight"] == 10.0
+    assert "outcome_weight" not in job["value"] and "best_metric" not in job["training"]["checkpointing"]
+    config = ReturnConfig.from_mapping(job["value"])
+    assert config.min_return == -1650.0 and config.num_bins == 201
+    # The longest labeled episode (1,050 frames) failing is the most negative target the data can hold.
+    worst = episode_returns(1050, False, config).min()
+    assert worst.item() == -1649.0 and returns_to_classes(worst, config).item() == 200
+    assert classes_to_returns(torch.tensor(200), config).item() == -1650.0
+
+
 def test_q_ignores_actions_when_they_are_not_an_input(critic):
     model = critic(use_actions=False).eval()
     batch = make_batch()
