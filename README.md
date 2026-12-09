@@ -3,9 +3,28 @@
 Open Badger is an early-stage framework for training and running robot policies.
 The long-term goal is to support multiple model families, including VLA policies,
 diffusion policies, ACT, and future world-model and specialized VLM workflows.
-The current integration focus is supervised fine-tuning with MolmoAct2.
+There are two active tracks: supervised fine-tuning of MolmoAct2 (the VLA path) and
+RECAP-style value critics over frozen V-JEPA latents (the critic path, currently the
+more developed one).
+
+## Where to look
+
+| You want | Go to |
+|---|---|
+| Status, results and open questions of the value critics | [docs/critics.md](docs/critics.md) |
+| Return conventions, models, configs, data pipeline, run and evaluation commands, metric glossary, gotchas | [docs/critics.md](docs/critics.md) |
+| Robot data collection (YAM) | [docs/collection.md](docs/collection.md) |
+| MolmoAct2 SFT, container, cloud jobs | this README |
 
 ## Current status
+
+- **Value critics.** The 17-task RoboCasa dataset (4,852 episodes) is converted, split and
+  cached as V-JEPA 2.1 latents at 256 px. Trained so far: a predictive distributional Q
+  critic (reference run: return MAE 314.58 at failure penalty 1200), a factorized critic
+  (duration head plus failure head) and a Q critic at failure penalty 600. Not yet done:
+  choosing the failure penalty, computing advantages on a real checkpoint, policy
+  fine-tuning with them. See [docs/critics.md](docs/critics.md).
+- **MolmoAct2 SFT.** The items below describe this path.
 
 - Training reads the official `LeRobotDataset` directly. Action chunks and
   optional observation history come from LeRobot's native `delta_timestamps`
@@ -124,6 +143,10 @@ falls back to offline mode, then to no W&B, instead of failing the job. Launcher
 metadata (`OPEN_BADGER_LAUNCHER`, instance type, image tag, git SHA) is recorded in the
 W&B config.
 
+Validation metrics are filed so the headline losses stand alone: `val/` holds only the
+combined `loss_total` and the individual losses, other pooled metrics go to `val_metrics/`,
+and per-group metrics to `val_groups/<group>/`. Training metrics are under `train/`.
+
 `--max-updates` (also available as `--max-steps`) is the target number of
 training updates; the loader starts a new, reshuffled epoch whenever the
 dataset is exhausted. One epoch is `ceil(frames / batch_size)` batches; for
@@ -141,6 +164,11 @@ contains optimizer/RNG state for resuming and a metadata file identifying the
 model strategy and dataset revision. These are Open Badger resume artifacts,
 not yet a standalone PEFT deployment bundle. Only the newest
 `training.checkpointing.keep_last_n` checkpoints are retained.
+
+If `training.checkpointing.best_metric` names a validation metric (lower is better, for
+example `val/expected_return_mae`), the run also writes `best/` (the best validation so far)
+and `final/` (the last update) next to the rolling checkpoints. They hold weights and
+metadata only, are not pruned, and cannot be resumed from.
 
 Resume from the latest checkpoint in that run directory with
 `--resume-from latest`, or pass a specific checkpoint directory. When resuming,
@@ -249,6 +277,27 @@ Training is single-GPU. The critic data config uses a global batch of 32, and
 frames and the task text are formatted with Qwen3.5's chat template and processor
 inside the critic's `preprocess_batch`; `input.image_size` controls the resize.
 
+## Predictive V-JEPA critics
+
+Critics that read cached frozen V-JEPA 2.1 latents instead of pixels: a distributional Q
+critic (`vjepa_predictive_q_critic`) and a factorized variant that predicts steps remaining
+and failure probability separately (`vjepa_factorized_critic`). Training needs the latent
+cache first; the whole path is:
+
+```bash
+./container.sh run python3 scripts/convert_robocasa.py --source datasets/robocasa/pretrain_atomic --output datasets/robocasa-atomic-17
+./container.sh run python3 scripts/prepare_critic_split.py --root datasets/robocasa-atomic-17
+./container.sh run python3 scripts/cache_vjepa_latents.py --config configs/training/train_vjepa_predictive_critic.yaml
+./container.sh run python3 scripts/train.py --config configs/training/train_vjepa_factorized_critic.yaml \
+  --checkpoint-dir outputs/checkpoints/my-run --wandb --wandb-run-name my-run
+./container.sh run python3 scripts/evaluate_factorized_critic.py --config configs/training/train_vjepa_factorized_critic.yaml \
+  --checkpoint outputs/checkpoints/my-run/vjepa_factorized_critic/local/full_finetune/best --split test
+```
+
+Always give each run its own `--checkpoint-dir`; the default path is shared by runs of the
+same model. The jobs, the return convention, evaluation outputs, the metric glossary and the
+known pitfalls are in [docs/critics.md](docs/critics.md).
+
 ## MolmoAct2 fine-tuning strategies
 
 `--strategy lora` versus `--strategy full_finetune` selects the VLM/backbone
@@ -280,6 +329,13 @@ and `action_expert_learning_rate` to the corresponding parameters.
   dataset source/episode selection, cameras, normalization, temporal sampling
   (action horizon/spacing, observation history), and DataLoader settings.
 
+Critic model configs live in
+[`configs/models/critics/`](configs/models/critics/) (V-JEPA 2.1 and DINOv2; they are not
+VLAs). A model file can define named `variants`; a job picks one with `model.variant` and
+may deep-merge changes on top with `model.overrides` and `data.overrides` (lists are
+replaced), so jobs differ from each other by a few lines. The critic jobs are listed in
+[docs/critics.md](docs/critics.md#5-configuration).
+
 `scripts/train.py --help` lists command-line overrides, including dataset root,
 episodes, camera keys, gripper normalization, batch size, and worker count.
 
@@ -308,7 +364,8 @@ CHTC job must set `OPEN_BADGER_LAUNCHER=chtc` and `OPEN_BADGER_RUN_ID`, and use
 
 ## Current limitations
 
-- One LeRobot dataset is opened per run; combining datasets is not implemented.
+- One LeRobot dataset is opened per run; combining datasets is not implemented. (The critic
+  path merges the 17 RoboCasa tasks into a single converted dataset beforehand.)
 - Local and Hugging Face sources are supported by the current entry point. The
   SageMaker launcher is tested only with fake AWS clients and has not been run against a
   real account; CHTC launching is not implemented.
@@ -329,15 +386,22 @@ CHTC job must set `OPEN_BADGER_LAUNCHER=chtc` and `OPEN_BADGER_RUN_ID`, and use
 ## Repository layout
 
 ```text
-configs/                 Model, data, training, launch, and distributed settings
-scripts/                 Training entry point and cloud-job scaffolding
+configs/
+├── models/vla/          MolmoAct2, Qwen3.5 and other VLA configs (act.yaml and diffusion_policies/ sit beside it)
+├── models/critics/      V-JEPA 2.1 (with variants) and DINOv2 critic configs
+├── data/                Dataset, sampling and DataLoader settings
+├── training/            One YAML per job
+├── launch/              Cloud launch settings
+└── collection/, distributed/   Data collection and (unused) distributed settings
+scripts/                 Train, dataset preparation, latent caching, critic evaluation, cloud jobs
 src/open_badger/
-├── data/                Native LeRobotDataset opening, metadata, and stats preparation
+├── data/                LeRobotDataset opening, return labels (returns.py), latent cache and anchor dataset (latents.py)
 ├── inference/           Inference scaffolding
 ├── logging/             Logging scaffolding
-├── models/              Model registry and MolmoAct2 adapter
-└── training/            DataLoader composition and training loop
-tests/                   Data, model, and training contract tests
+├── models/              Registry, MolmoAct2 adapter, value critics, predictive and factorized V-JEPA critics
+└── training/            DataLoader composition, training loop, checkpointing, critic evaluation math
+tests/                   Data, model, training and evaluation contract tests (CPU)
+docs/                    critics.md (critic status and runbook), collection.md
 tools/docker/            CUDA development container
 ```
 
