@@ -67,7 +67,9 @@ class LatentCache:
         if not meta_path.is_file():
             raise FileNotFoundError(f"No latent cache at {self.root} (missing {CACHE_META}).")
         self.meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        self._open: dict[int, tuple[np.ndarray, dict[int, int]]] = {}
+        # Header layout per episode. Files are reopened per read: a kept-open memmap holds a file
+        # descriptor, and shuffled loaders touch enough episodes to exhaust the descriptor limit.
+        self._layout: dict[int, tuple[int, tuple[int, ...], np.dtype, dict[int, int]]] = {}
 
     def episode_path(self, episode: int) -> Path:
         return self.root / f"episode_{episode:06d}.npy"
@@ -83,16 +85,30 @@ class LatentCache:
 
     def read(self, episode: int, end_frame: int, frames: Sequence[int]) -> torch.Tensor:
         """The cached clip ending at ``end_frame``; ``frames`` lists the episode's cached end frames."""
-        if episode not in self._open:
-            path = self.episode_path(episode)
+        path = self.episode_path(episode)
+        if episode not in self._layout:
             if not path.is_file():
                 raise FileNotFoundError(f"Episode {episode} is missing from the latent cache {self.root}.")
-            array = np.load(path, mmap_mode="r")
-            if array.shape[0] != len(frames):
-                raise ValueError(f"Cached episode {episode} has {array.shape[0]} clips, expected {len(frames)}.")
-            self._open[episode] = (array, {frame: row for row, frame in enumerate(frames)})
-        array, rows = self._open[episode]
-        return torch.from_numpy(np.array(array[rows[end_frame]])).view(torch.bfloat16)
+            with path.open("rb") as handle:
+                read_header = (
+                    np.lib.format.read_array_header_1_0
+                    if np.lib.format.read_magic(handle) == (1, 0)
+                    else np.lib.format.read_array_header_2_0
+                )
+                shape, _, dtype = read_header(handle)
+                offset = handle.tell()
+            if shape[0] != len(frames):
+                raise ValueError(f"Cached episode {episode} has {shape[0]} clips, expected {len(frames)}.")
+            rows = {frame: row for row, frame in enumerate(frames)}
+            self._layout[episode] = (offset, tuple(shape[1:]), dtype, rows)
+        offset, clip_shape, dtype, rows = self._layout[episode]
+        count = int(np.prod(clip_shape))
+        with path.open("rb") as handle:
+            handle.seek(offset + rows[end_frame] * count * dtype.itemsize)
+            clip = np.fromfile(handle, dtype=dtype, count=count)
+        if clip.size != count:
+            raise ValueError(f"Cached episode {episode} is truncated.")
+        return torch.from_numpy(clip.reshape(clip_shape)).view(torch.bfloat16)
 
     @staticmethod
     def write_meta(root: str | Path, meta: Mapping[str, Any]) -> None:

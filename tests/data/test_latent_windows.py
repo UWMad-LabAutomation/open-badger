@@ -141,3 +141,16 @@ def test_quantile_stats_use_only_the_given_frames():
     columns = {"x": np.arange(20, dtype=np.float32).reshape(10, 2)}
     stats = prepare_critic_split.quantile_stats(columns, {0: (0, 3)})
     assert stats["x"]["q99"][0] < 4.0 + 1e-6
+
+
+def test_cache_reads_hold_no_open_files(tmp_path):
+    import os
+
+    cache = make_cache(tmp_path, {e: 7 for e in range(50)})
+    frames = clip_end_frames(7, SETTINGS["anchor_stride"], SETTINGS["horizon"])
+    before = len(os.listdir("/proc/self/fd"))
+    for episode in range(50):
+        for frame in frames:
+            expected = np.load(cache.episode_path(episode))[frames.index(frame)]
+            assert np.array_equal(cache.read(episode, frame, frames).view(torch.int16).numpy(), expected)
+    assert len(os.listdir("/proc/self/fd")) == before
