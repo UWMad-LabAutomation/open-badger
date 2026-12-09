@@ -1,0 +1,55 @@
+# Factorized V-JEPA critic on RoboCasa: a duration head and a failure head, Q reconstructed at
+# evaluation (cache latents first with scripts/cache_vjepa_latents.py). The shared transformer, cache
+# and splits are the predictive Q critic's. Batch 64 with two accumulation steps is a global batch
+# of 128; try 128 with accumulation 1 if memory allows.
+
+model:
+  config: ../models/critics/vjepa2.1-vitb.yaml
+  variant: predictive
+  strategy: full_finetune
+  overrides:
+    model:
+      name: vjepa_factorized_critic
+    value:
+      # Longest labeled episode (1,050 frames): duration bins span [0, max_episode_length] steps.
+      max_episode_length: 1050
+      # Weight of the failure loss. failure_penalty only sets the default return reconstruction.
+      outcome_weight: 1.0
+    training:
+      gradient_accumulation_steps: 2
+      checkpointing:
+        # Every 125 updates at global batch 128 is every 500 updates at batch 32.
+        save_every_steps: 125
+        # Validation metric (lower is better) that selects the best snapshot; the final one is kept too.
+        best_metric: val/expected_return_mae
+      validation:
+        every_steps: 125
+    predictive:
+      gradient_diagnostics_every: 25
+    finetuning:
+      # About 5% of the 3,655 updates in 5 epochs (93,547 anchors, global batch 128).
+      scheduler:
+        warmup_steps: 180
+
+data:
+  config: ../data/robocasa_predictive_critic.yaml
+  overrides:
+    loader:
+      batch_size: 64
+
+training:
+  logging:
+    every_steps: 3
+    console: true
+    tensorboard:
+      enabled: false
+      log_dir: null
+    wandb:
+      enabled: false
+      project: null
+      entity: null
+      run_name: null
+      mode: null
+      run_id: null
+      group: null
+      tags: []
