@@ -196,6 +196,17 @@ def test_normalized_return_mae_is_the_mae_over_the_mean_absolute_return(critic):
     assert metrics["normalized_return_mae"] == pytest.approx(metrics["expected_return_mae"] / 787.5, rel=1e-5)
 
 
+def test_support_normalized_return_mae_divides_by_the_width_of_the_return_support(critic):
+    model = critic().eval()
+    metrics = model.training_step(make_batch())["metrics"]
+    from open_badger.data.returns import ReturnConfig
+
+    width = -ReturnConfig.from_mapping(model.config["value"]).min_return
+    assert metrics["support_normalized_return_mae"] == pytest.approx(
+        metrics["expected_return_mae"] / width, rel=1e-5
+    )
+
+
 def test_penalty_600_job_is_the_17_task_q_critic_with_only_the_intended_changes():
     import copy
 

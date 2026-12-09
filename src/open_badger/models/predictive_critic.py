@@ -347,6 +347,8 @@ class VJEPAPredictiveQCritic(ValueCritic):
         metrics["expected_return_mae"] = (expected - target).abs().mean()
         # Error as a fraction of the typical return size, so runs with different penalties compare.
         metrics["normalized_return_mae"] = metrics["expected_return_mae"] / target.abs().mean().clamp_min(1e-6)
+        # Error as a fraction of the whole return support, a fixed denominator within one value config.
+        metrics["support_normalized_return_mae"] = metrics["expected_return_mae"] / -config.min_return
         return metrics
 
     def _group_learning_rates(self, optimizer_config: Mapping[str, Any]) -> dict[str, float]:

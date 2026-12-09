@@ -19,6 +19,7 @@ Policy fine-tuning has **not** been launched; the critic is still being characte
 | Failure-penalty selection | **Not decided.** The evaluation sweeps penalties but nothing ranks or picks one (section 7). |
 | Advantage estimates | Implemented in the evaluation script, never run on a real checkpoint. |
 | Action-sensitivity diagnostic | Implemented, never run on a real checkpoint. |
+| Scaling sweeps (dataset size, task diversity) | Runner and config implemented and dry-run checked; not launched. See section 13. |
 
 Open questions are in section 10.
 
@@ -266,3 +267,54 @@ per-task discrimination come only from the evaluation script.
   identity.
 - Do not regenerate the latent cache to change anything but the encoder input (image size, cameras, history,
   stride, horizon); everything else reads from it.
+
+## 13. Scaling sweeps
+
+`scripts/run_sweep.py` runs the experiments of `configs/sweeps/critic_scaling.yaml` one after another, each in
+its own `scripts/train.py` process (so GPU memory is released between them). All use the original Q critic,
+failure penalty 1050, support [-2100, 0] in 201 bins, batch 64 x 2 accumulation, learning rate 3e-4,
+prediction weight 10, five epochs, the existing 256 px cache, and the same initialisation seed (42). The
+sweep config's `require` block fails planning if the composed job drifts from that.
+
+- **Sweep A (`A_6p25`, `A_12p5`, `A_25`, `A_50`, `A_100`)**: all 17 tasks; nested subsets of the training pool
+  stratified by (task, outcome), so every subset is contained in the next and each (task, outcome) share is
+  within one episode of proportional. Validation is the full validation split (485 episodes, 11,482 anchors).
+- **Sweep B (`B_t03` to `B_t17`)**: 3, 6, 9, 12 and 17 nested tasks, the same 690 training episodes in each
+  (`episode_budget: auto` is the most the 3-task set can supply, 230 per core task), split equally over the
+  tasks. Core tasks `CoffeeSetupMug`, `PickPlaceCounterToCabinet`, `TurnOnMicrowave` are always included and
+  validation is only their validation-split episodes (86 episodes, 1,986 anchors), identical in every
+  experiment. Success rate of the training episodes varies with the task mix (0.60 to 0.70).
+- The fixed test split is never in any training or validation list; planning checks that the three are disjoint.
+- Each experiment writes under `outputs/sweeps/critic_scaling/<id>/`: `job.yaml` (the generated job; the
+  episode lists are `data.overrides`), `train.log`, `status.json`, `checkpoints/` (with `best/` and `final/`),
+  and `outputs/sweeps/critic_scaling/manifests/<id>.json` lists its episodes and counts. Nothing in the cache
+  is copied. Warmup (5% of updates), validation cadence (about 12 per run) and checkpoint cadence scale with each
+  experiment's update count; only the last 2 rolling checkpoints are kept.
+- `results.csv` and `results.json` (rebuilt after every experiment) hold, for the best and the final
+  validation: `expected_return_mae`, `support_normalized_mae` (MAE / 2100), `expected_bucket_error`
+  (`val/expected_abs_bin_error`), `loss_q`, `loss_pred`, `accuracy`; plus train and validation episode and
+  anchor counts, planned and actual optimizer updates, best step, training seconds and attempts. "Best" is
+  the validation with the lowest `val/expected_return_mae`, so it is selected on the same data it is reported
+  on. `plan_mismatches` lists any difference between the planned and the training-reported counts.
+  `support_normalized_return_mae` is also logged to W&B as a validation metric.
+- Planned total: 10,243 optimizer updates over 10 experiments (A_100 alone is 3,655).
+
+Flags: `--dry-run` prints the matrix and launches nothing; `--sweep A|B|all`; `--experiment <id>`;
+`--resume` continues unfinished experiments from their latest checkpoint and skips completed ones;
+`--force` moves an experiment's earlier directory to `_superseded/` and restarts it; `--no-wandb`. Without
+`--resume`, an experiment that has unfinished state stops the launch rather than being overwritten; completed
+experiments are always skipped. Ctrl-C or `docker stop` marks the running experiment `interrupted` and stops
+the sweep; a failed experiment is logged and the sweep continues (exit code 1 at the end).
+
+```bash
+D="docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --entrypoint python \
+  -v $PWD:/workspace/open-badger -w /workspace/open-badger \
+  -e PYTHONPATH=/workspace/open-badger/src:/workspace/open-badger \
+  -e HF_HOME=/workspace/open-badger/.cache/huggingface -e WANDB_API_KEY open-badger:dev scripts/run_sweep.py"
+$D --dry-run                       # plan only (also fine with CUDA_VISIBLE_DEVICES= and no --runtime)
+$D                                 # both sweeps
+$D --sweep A
+$D --sweep B
+$D --experiment B_t06
+$D --resume                        # after an interruption
+```

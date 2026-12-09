@@ -754,6 +754,7 @@ def _run_training(
         gradient_accumulation_steps=int(model_training.get("gradient_accumulation_steps", 1)),
     )
     print(f"Training for {max_updates} updates ({len(batches)} batches per epoch).")
+    print(f"Training samples: {len(batches.dataset)}.")
 
     model_name = str((model_config.get("model", {}) or {}).get("name", "model"))
     checkpoint_manager, start_update, save_every_steps = _prepare_checkpointing(
@@ -811,17 +812,19 @@ def _run_training(
             )
         )
     after_validate = None
+    last_validation: dict[str, float] = {}
     if best_metric:
         best_value = checkpoint_manager.snapshot_metrics("best").get(best_metric, math.inf)
 
         def after_validate(step: int, metrics: Mapping[str, float]) -> None:
-            nonlocal best_value
+            nonlocal best_value, last_validation
             if best_metric not in metrics:
                 raise KeyError(f"best_metric {best_metric!r} is not a validation metric.")
-            value = float(metrics[best_metric])
+            last_validation = {name: float(value) for name, value in metrics.items()}
+            value = last_validation[best_metric]
             if value < best_value:
                 best_value = value
-                checkpoint_manager.save_snapshot("best", model, step=step, metrics={best_metric: value})
+                checkpoint_manager.save_snapshot("best", model, step=step, metrics=last_validation)
                 print(f"New best {best_metric}={value:.4f} at update {step}.")
 
     try:
@@ -849,7 +852,7 @@ def _run_training(
             after_validate=after_validate,
         )
         if best_metric:
-            checkpoint_manager.save_snapshot("final", model, step=result.steps)
+            checkpoint_manager.save_snapshot("final", model, step=result.steps, metrics=last_validation)
     finally:
         logger.close()
     print(f"Training complete: updates={result.steps}, loss={result.loss:.6f}")

@@ -13,6 +13,7 @@ more developed one).
 |---|---|
 | Status, results and open questions of the value critics | [docs/critics.md](docs/critics.md) |
 | Return conventions, models, configs, data pipeline, run and evaluation commands, metric glossary, gotchas | [docs/critics.md](docs/critics.md) |
+| Running the dataset-size and task-diversity critic sweeps | [docs/critics.md](docs/critics.md#13-scaling-sweeps) |
 | Robot data collection (YAM) | [docs/collection.md](docs/collection.md) |
 | MolmoAct2 SFT, container, cloud jobs | this README |
 
@@ -391,6 +392,7 @@ configs/
 ├── models/critics/      V-JEPA 2.1 (with variants) and DINOv2 critic configs
 ├── data/                Dataset, sampling and DataLoader settings
 ├── training/            One YAML per job
+├── sweeps/              Sequential experiment sweeps (scripts/run_sweep.py)
 ├── launch/              Cloud launch settings
 └── collection/, distributed/   Data collection and (unused) distributed settings
 scripts/                 Train, dataset preparation, latent caching, critic evaluation, cloud jobs
