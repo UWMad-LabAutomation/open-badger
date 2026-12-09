@@ -66,12 +66,10 @@ def load_training_config(
     model_config = _select_model_variant(
         _read_yaml_mapping(model_path), model_section.get("variant"), model_path
     )
-    overrides = model_section.get("overrides")
-    if overrides:
-        if not isinstance(overrides, Mapping):
-            raise TypeError("Training config's model.overrides must be a mapping.")
-        model_config = _deep_merge(model_config, overrides)
-    data_config = _read_yaml_mapping(data_path)
+    model_config = _apply_overrides(model_config, model_section.get("overrides"), "model")
+    data_config = _apply_overrides(
+        _read_yaml_mapping(data_path), data_section.get("overrides"), "data"
+    )
 
     finetuning = dict(model_config.get("finetuning", {}) or {})
     selected_strategy = strategy or str(model_section.get("strategy", "lora"))
@@ -115,6 +113,14 @@ def _deep_merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[st
         else:
             merged[key] = value
     return merged
+
+
+def _apply_overrides(config: dict[str, Any], overrides: Any, section: str) -> dict[str, Any]:
+    if not overrides:
+        return config
+    if not isinstance(overrides, Mapping):
+        raise TypeError(f"Training config's {section}.overrides must be a mapping.")
+    return _deep_merge(config, overrides)
 
 
 def _select_model_variant(
@@ -289,6 +295,7 @@ def train(
     validate: Callable[[], Mapping[str, float]] | None = None,
     validate_every_steps: int | None = None,
     lr_schedule: Callable[[int], float] | None = None,
+    after_validate: Callable[[int, Mapping[str, float]], None] | None = None,
 ) -> TrainingResult:
     """Run training updates over an iterable of already-collated raw batches.
 
@@ -300,7 +307,8 @@ def train(
     ``validate`` (called every ``validate_every_steps`` updates and at the end) returns
     metrics that are logged at that step; see :func:`evaluate`. ``lr_schedule`` maps an update
     number to a multiplier of each group's ``initial_lr`` (recorded in the optimizer state, so a
-    resumed run scales the original rate, not the already-scheduled one).
+    resumed run scales the original rate, not the already-scheduled one). ``after_validate`` is
+    called with the step and the validation metrics.
     """
     if validate is not None and (validate_every_steps is None or validate_every_steps < 1):
         raise ValueError("validate requires a positive validate_every_steps.")
@@ -400,6 +408,8 @@ def train(
             model.train()
             if metric_logger is not None:
                 metric_logger.log_metrics(dict(validation_metrics), step=step)
+            if after_validate is not None:
+                after_validate(step, validation_metrics)
         if checkpoint_callback is not None and (
             step == max_steps
             or (

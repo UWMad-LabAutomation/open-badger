@@ -107,6 +107,61 @@ class TrainingCheckpointManager:
         self._prune_checkpoints()
         return checkpoint_path
 
+    def save_snapshot(
+        self, name: str, model: nn.Module, *, step: int, metrics: Mapping[str, float] | None = None
+    ) -> Path:
+        """Write the model weights alone to ``<directory>/<name>``, replacing any earlier snapshot.
+
+        Outside the rolling ``keep_last_n`` set, so it is never pruned. The layout matches a
+        regular checkpoint minus the optimizer state, so the same loading code reads it.
+        """
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name) or _CHECKPOINT_NAME.fullmatch(name):
+            raise ValueError(f"Invalid snapshot name: {name!r}.")
+        self.directory.mkdir(parents=True, exist_ok=True)
+        artifact_method = getattr(model, "training_checkpoint_artifact", None)
+        if callable(artifact_method):
+            artifact_name, state = artifact_method()
+        else:
+            artifact_name, state = "model.safetensors", dict(model.state_dict())
+        temporary_path = Path(tempfile.mkdtemp(prefix=f".{name}-", dir=self.directory))
+        # mkdtemp is owner-only; a container run as root would lock the host user out of the snapshot.
+        temporary_path.chmod(0o755)
+        try:
+            save_file(
+                {k: v.detach().to(device="cpu").contiguous().clone() for k, v in state.items()},
+                str(temporary_path / artifact_name),
+            )
+            (temporary_path / "metadata.json").write_text(
+                json.dumps(
+                    {
+                        "format_version": 1,
+                        "step": step,
+                        "artifact": artifact_name,
+                        "identity": self.identity,
+                        "metrics": dict(metrics or {}),
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            target = self.directory / name
+            if target.exists():
+                shutil.rmtree(target)
+            temporary_path.replace(target)
+        finally:
+            if temporary_path.exists():
+                shutil.rmtree(temporary_path)
+        return target
+
+    def snapshot_metrics(self, name: str) -> dict[str, float]:
+        """Metrics recorded with an existing snapshot, or an empty mapping."""
+        path = self.directory / name / "metadata.json"
+        if not path.is_file():
+            return {}
+        return dict(json.loads(path.read_text(encoding="utf-8")).get("metrics", {}))
+
     def load(
         self,
         checkpoint: str | Path,
