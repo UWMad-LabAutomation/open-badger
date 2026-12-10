@@ -7,16 +7,19 @@
 #   ./container.sh build
 #   ./container.sh run
 #   ./container.sh run badger train
+#   ./container.sh build --groot      # GR00T post-training image (open-badger:groot)
+#   ./container.sh run --groot badger groot train --mode sl
 
 set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-IMAGE_NAME="${OPEN_BADGER_IMAGE:-open-badger:dev}"
+DEFAULT_IMAGE="open-badger:dev"
+DOCKERFILE="$ROOT_DIR/tools/docker/Dockerfile"
 CONTAINER_NAME="${OPEN_BADGER_CONTAINER:-open-badger-dev}"
 BUILD_PLATFORM="${OPEN_BADGER_PLATFORM:-}"
 
 usage() {
-    echo "Usage: $0 {build|run} [command...]" >&2
+    echo "Usage: $0 {build|run} [--groot] [command...]" >&2
     echo "Environment: OPEN_BADGER_IMAGE, OPEN_BADGER_CONTAINER, OPEN_BADGER_PLATFORM" >&2
 }
 
@@ -28,12 +31,20 @@ fi
 command="$1"
 shift
 
+if [[ "${1:-}" == "--groot" ]]; then
+    shift
+    DEFAULT_IMAGE="open-badger:groot"
+    DOCKERFILE="$ROOT_DIR/tools/docker/Dockerfile.groot"
+    CONTAINER_NAME="${OPEN_BADGER_CONTAINER:-open-badger-groot}"
+fi
+IMAGE_NAME="${OPEN_BADGER_IMAGE:-$DEFAULT_IMAGE}"
+
 case "$command" in
     build)
         # Build the image from the repository root so Docker can access the
         # package metadata, source tree and configs.
         build_args=(
-            --file "$ROOT_DIR/tools/docker/Dockerfile"
+            --file "$DOCKERFILE"
             --tag "$IMAGE_NAME"
         )
         if [[ -n "$BUILD_PLATFORM" ]]; then
