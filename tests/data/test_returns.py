@@ -15,10 +15,10 @@ from open_badger.data import (
     open_lerobot_dataset,
     returns_to_classes,
 )
+from open_badger.data import outcomes as prepare_outcomes
 from open_badger.training.datasets import prepare_training_data
 from open_badger.training.loop import build_training_dataloader
 from open_badger.training.run import build_parser
-from scripts import prepare_outcomes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_ROOT = REPO_ROOT / "datasets/molmoact2-droid-put-everything-in-box"

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from open_badger.training import sweep_runner as run_sweep
 from open_badger.training import sweeps
 from open_badger.training.sweeps import (
     allocate_equally,
@@ -18,7 +19,6 @@ from open_badger.training.sweeps import (
     nested_order,
     subset_size,
 )
-from scripts import run_sweep
 
 REPO = Path(__file__).resolve().parents[2]
 TASKS = [

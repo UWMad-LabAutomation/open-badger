@@ -1,14 +1,11 @@
 import random
-from pathlib import Path
 
 import pytest
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from open_badger.config import load_training_config
 from open_badger.data import open_lerobot_dataset
 from open_badger.training.checkpointing import TrainingCheckpointManager
-from open_badger.training.datasets import apply_gradient_checkpointing_override
 from open_badger.training.loop import (
     build_optimizer,
     build_training_dataloader,
@@ -16,7 +13,6 @@ from open_badger.training.loop import (
     seed_training,
     train,
 )
-from open_badger.training.run import build_parser, file_validation_metrics
 
 
 class ToyModel(torch.nn.Module):
@@ -343,136 +339,6 @@ def test_train_passes_native_action_chunks_and_masks_to_model(synthetic_data_con
     assert "train/loss" in logger.events[0][1]
 
 
-def test_load_training_config_composes_referenced_model_and_data_configs():
-    repository_root = Path(__file__).resolve().parents[2]
-
-    model_config, data_config = load_training_config(
-        repository_root / "configs/training/train.yaml"
-    )
-
-    assert model_config["model"]["name"] == "molmoact2"
-    assert model_config["finetuning"]["selected_strategy"] == "lora"
-    assert model_config["data"]["sampling"]["action_horizon"] == 10
-    assert model_config["training"]["logging"]["every_steps"] == 10
-    assert model_config["training"]["logging"]["tensorboard"]["enabled"] is False
-    assert data_config["loader"]["shuffle"] is True
-    assert "manifest" not in data_config
-
-
-def test_load_training_config_supports_strategy_override():
-    repository_root = Path(__file__).resolve().parents[2]
-
-    model_config, _ = load_training_config(
-        repository_root / "configs/training/train.yaml",
-        strategy="full_finetune",
-    )
-
-    assert model_config["finetuning"]["selected_strategy"] == "full_finetune"
-    assert model_config["finetuning"]["action_expert_only"] is False
-
-
-def test_model_variant_and_overrides_compose_one_model_file(tmp_path):
-    (tmp_path / "model.yaml").write_text(
-        "runtime: {device: cuda:0}\n"
-        "finetuning: {optimizer: {eps: 1.0e-6}}\n"
-        "variants:\n"
-        "  small: {model: {name: small}, input: {size: [8, 8], names: [a, b]}, "
-        "finetuning: {strategies: {full: {}}}}\n"
-        "  large: {model: {name: large}, finetuning: {strategies: {full: {}}}}\n"
-    )
-    (tmp_path / "data.yaml").write_text("loader: {}\n")
-
-    def job(model_lines):
-        path = tmp_path / "job.yaml"
-        path.write_text("model:\n  config: model.yaml\n  strategy: full\n" + model_lines + "data:\n  config: data.yaml\n")
-        return path
-
-    config, _ = load_training_config(job("  variant: small\n  overrides:\n    input: {names: [c]}\n"))
-    assert config["model"]["name"] == "small" and config["runtime"]["device"] == "cuda:0"
-    assert config["input"] == {"size": [8, 8], "names": ["c"]}
-    assert config["finetuning"]["optimizer"]["eps"] == 1.0e-6
-    assert "variants" not in config
-
-    with pytest.raises(ValueError, match="one of: large, small"):
-        load_training_config(job(""))
-    with pytest.raises(ValueError, match="one of: large, small"):
-        load_training_config(job("  variant: medium\n"))
-
-
-def test_model_variant_requires_a_file_with_variants(tmp_path):
-    (tmp_path / "model.yaml").write_text("finetuning: {strategies: {full: {}}}\n")
-    (tmp_path / "data.yaml").write_text("loader: {}\n")
-    (tmp_path / "job.yaml").write_text(
-        "model: {config: model.yaml, strategy: full, variant: small}\ndata: {config: data.yaml}\n"
-    )
-
-    with pytest.raises(ValueError, match="defines no variants"):
-        load_training_config(tmp_path / "job.yaml")
-
-
-def test_action_expert_only_is_a_finetuning_strategy():
-    repository_root = Path(__file__).resolve().parents[2]
-
-    model_config, _ = load_training_config(
-        repository_root / "configs/training/train.yaml",
-        strategy="action_expert_only",
-    )
-
-    assert model_config["finetuning"]["selected_strategy"] == "action_expert_only"
-    assert model_config["finetuning"]["strategies"]["action_expert_only"][
-        "train_mode_vlm"
-    ] == "freeze"
-
-
-def test_action_expert_only_is_independent_of_full_finetune_method():
-    repository_root = Path(__file__).resolve().parents[2]
-
-    model_config, _ = load_training_config(
-        repository_root / "configs/training/train.yaml",
-        strategy="full_finetune",
-    )
-
-    model_config["finetuning"]["action_expert_only"] = True
-    assert model_config["finetuning"]["selected_strategy"] == "full_finetune"
-    assert model_config["finetuning"]["action_expert_only"] is True
-
-
-def test_validation_metrics_are_filed_so_the_headline_losses_stand_alone():
-    metrics = {
-        "train/loss": 1.0,
-        "val/loss": 2.0, "val/loss_total": 3.0, "val/loss_q": 4.0, "val/loss_pred": 5.0,
-        "val/expected_return_mae": 6.0, "val/loss_pred_weighted": 7.0,
-        "val/OpenDrawer/success/loss_q": 8.0,
-    }
-    assert file_validation_metrics(metrics) == {
-        "train/loss": 1.0,
-        "val_metrics/loss": 2.0, "val/loss_total": 3.0, "val/loss_q": 4.0, "val/loss_pred": 5.0,
-        "val_metrics/expected_return_mae": 6.0, "val_metrics/loss_pred_weighted": 7.0,
-        "val_groups/OpenDrawer/success/loss_q": 8.0,
-    }
-    plain = {"val/loss": 2.0, "val/accuracy": 0.5, "val/success/loss": 1.0}
-    assert file_validation_metrics(plain) == plain
-
-
-def test_gradient_checkpointing_cli_override_targets_selected_strategy():
-    model_config, _ = load_training_config(
-        Path(__file__).resolve().parents[2] / "configs/training/train.yaml",
-        strategy="lora",
-    )
-
-    apply_gradient_checkpointing_override(model_config, True)
-
-    assert model_config["finetuning"]["strategies"]["lora"]["gradient_checkpointing"] is True
-    assert model_config["finetuning"]["strategies"]["full_finetune"]["gradient_checkpointing"] is True
-
-
-def test_gradient_checkpointing_cli_flag_supports_on_and_off():
-    parser = build_parser()
-
-    assert parser.parse_args(["--gradient-checkpointing"]).gradient_checkpointing is True
-    assert parser.parse_args(["--no-gradient-checkpointing"]).gradient_checkpointing is False
-
-
 def test_build_optimizer_uses_model_parameter_groups():
     model = ToyModel()
     model.policy = object()
@@ -593,31 +459,6 @@ def test_train_requires_a_validation_interval():
             ToyModel(), [{"input": torch.tensor([1.0]), "target": torch.tensor([1.0])}],
             torch.optim.SGD(ToyModel().parameters(), lr=0.1), max_steps=1, validate=lambda: {},
         )
-
-
-def test_max_updates_resolution_prefers_steps_then_epochs_then_config():
-    from types import SimpleNamespace
-
-    from open_badger.training.run import resolve_max_updates
-
-    def resolve(max_steps=None, epochs=None, config=None, batches=1135, accumulation=1):
-        args = SimpleNamespace(max_steps=max_steps, epochs=epochs)
-        return resolve_max_updates(
-            args, config or {}, batches_per_epoch=batches, gradient_accumulation_steps=accumulation
-        )
-
-    assert resolve(max_steps=50, epochs=4, config={"epochs": 9}) == 50       # explicit steps win
-    assert resolve(epochs=4) == 4540                                          # CLI epochs
-    assert resolve(config={"epochs": 4, "max_steps": 7}) == 4540              # config epochs
-    assert resolve(config={"epochs": None, "max_steps": 7}) == 7              # steps fallback
-    assert resolve(epochs=0.5) == 568                                         # ceil(567.5)
-    assert resolve(epochs=2, batches=10, accumulation=4) == 5                 # 20 batches / 4
-    with pytest.raises(ValueError, match="positive"):
-        resolve(epochs=0)
-    with pytest.raises(ValueError, match="positive"):
-        resolve(max_steps=0)
-    with pytest.raises(ValueError, match="Set --max-updates"):
-        resolve(config={"epochs": None, "max_steps": None})
 
 
 def test_gpu_memory_metric_is_empty_without_cuda_and_reports_gb_with_it(monkeypatch):

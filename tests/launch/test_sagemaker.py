@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 import yaml
 
+from open_badger.launch import jobs as cloud_jobs
 from open_badger.launch.sagemaker import (
     ENTRYPOINT_SCRIPT,
     build_environment,
@@ -14,7 +15,6 @@ from open_badger.launch.sagemaker import (
     package_code,
     redact,
 )
-from scripts import cloud_jobs
 
 JOB = "open-badger-20261205-120000"
 

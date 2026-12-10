@@ -10,6 +10,12 @@ from typing import Any
 import torch
 from torch import nn
 
+from open_badger.training.loop import (
+    build_model,
+    build_optimizer,
+    build_training_dataloader,
+)
+
 CATEGORIES = ("lora", "value_head", "vision", "base")
 _LORA_MODULE = re.compile(r"(?:^|\.)([A-Za-z0-9_]+)\.lora_[AB]\.")
 
@@ -138,3 +144,38 @@ def describe_batch(model: Any, inputs: Mapping[str, Sequence[Any]]) -> list[str]
     first = tokenizer.decode(ids[0][mask[0].bool()], skip_special_tokens=False)
     lines.append("first prompt:\n" + collapse_repeats(first, "<|image_pad|>"))
     return lines
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Build the model as training does and print the audit; nonzero when a check fails."""
+    from open_badger.training.datasets import (
+        apply_loader_overrides,
+        prepare_training_data,
+    )
+    from open_badger.training.run import build_parser
+
+    args = build_parser().parse_args(argv)
+    args.batch_size = args.batch_size or 2
+    args.num_workers = 0 if args.num_workers is None else args.num_workers
+    model_config, data_config, dataset, metadata, _ = prepare_training_data(args)
+    apply_loader_overrides(args, data_config)
+    model = build_model(model_config, dataset_metadata=metadata, native_metadata=dataset.meta)
+
+    summary = summarize_parameters(model)
+    optimizer = summarize_optimizer(build_optimizer(model, model_config), model)
+    print(f"strategy: {model_config['finetuning']['selected_strategy']}  "
+          f"train_mode: {getattr(model, 'train_mode', 'n/a')}")
+    print(format_report(summary, optimizer))
+
+    if hasattr(model, "processor"):
+        batch = next(iter(build_training_dataloader(dataset, data_config, seed=0)))
+        print("\nmodel inputs for one real batch:")
+        print("\n".join(describe_batch(model, model.preprocess_batch(batch))))
+    elif hasattr(model, "image_keys"):
+        batch = next(iter(build_training_dataloader(dataset, data_config, seed=0)))
+        pixels = model.preprocess_batch(batch)["pixel_values"]
+        print("\nmodel inputs for one real batch:")
+        print(f"pixel_values {tuple(pixels.shape)} {pixels.dtype}, cameras: {', '.join(model.image_keys)}")
+    if torch.cuda.is_available():
+        print(f"\nGPU memory allocated: {torch.cuda.memory_allocated() / 1e9:.1f} GB")
+    return 1 if summary["violations"] or optimizer["problems"] else 0

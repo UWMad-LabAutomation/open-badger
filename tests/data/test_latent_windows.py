@@ -12,8 +12,8 @@ from open_badger.data import (
     open_lerobot_dataset,
     read_frame_columns,
 )
+from open_badger.data import critic_split as prepare_critic_split
 from open_badger.training.datasets import held_out_test_episodes, split_validation
-from scripts import prepare_critic_split
 
 VALUE_CONFIG = {"num_bins": 201, "step_penalty": 1.0, "failure_penalty": 600.0, "max_episode_length": 1200}
 CONFIG = ReturnConfig.from_mapping(VALUE_CONFIG)

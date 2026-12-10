@@ -4,7 +4,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from scripts import convert_robocasa as convert
+from open_badger.data import robocasa as convert
 
 
 def write_episode(task_root, index, success_flags, nested=False):
