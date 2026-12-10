@@ -35,15 +35,17 @@ def job_settings(config: Mapping[str, Any]) -> dict[str, Any]:
     """Records, test episodes, task order, anchors, onsets and rewards of the configured job."""
     from open_badger.config import load_training_config
 
-    model_config, data_config = load_training_config(config["job"])
+    model_config, data_config = load_training_config(config["job"], data_config_path=config.get("data_config"))
     root = Path(data_config["source"]["root"])
     records = load_episode_records(data_config["source"].get("outcomes_path") or root / OUTCOMES_RELATIVE_PATH)
     split_path = (data_config.get("split") or {}).get("path")
     test = {int(e) for e in json.loads(Path(split_path).read_text(encoding="utf-8"))["test_episodes"]} if split_path else set()
     weighting = model_config.get("supervision_weighting") or {}
     value = model_config["value"]
+    manifest = config.get("episodes")
+    keep = {int(e["episode"]) for e in json.loads(Path(manifest).read_text(encoding="utf-8"))["episodes"]} if manifest else None
     return {
-        "records": records, "test": test, "data_config": data_config,
+        "records": records, "test": test, "data_config": data_config, "episodes": keep,
         "tasks": list(model_config["input"]["task_names"]),
         "stride": int(data_config["latents"]["anchor_stride"]),
         "horizon": int(data_config["sampling"]["action_horizon"]),
@@ -60,6 +62,8 @@ def episode_counts(settings: Mapping[str, Any], n_step: int) -> pd.DataFrame:
     stride, horizon = settings["stride"], settings["horizon"]
     rows = []
     for episode, record in sorted(settings["records"].items()):
+        if settings["episodes"] is not None and episode not in settings["episodes"]:
+            continue
         length = labeled_length(record)
         anchors = range(0, length, stride)
         rows.append({
@@ -112,6 +116,14 @@ def _anchor_rows(dataset: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.n
         actions.append(action), pads.append(pad), tasks.append(task), episodes.append(episode), anchor.append(int(frames[i]))
     return (torch.stack(actions).numpy(), torch.stack(pads).numpy(), np.array(tasks), np.array(episodes), np.array(anchor))
 
+def _restrict(dataset: Any, keep: set[int]) -> Any:
+    """The anchors of a (sub)set that belong to the given episodes."""
+    from torch.utils.data import Subset
+
+    base, indices = (dataset.dataset, list(dataset.indices)) if isinstance(dataset, Subset) else (dataset, list(range(len(dataset))))
+    episodes = base.anchor_episodes()
+    return Subset(base, [i for i in indices if episodes[i] in keep])
+
 def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, workers: int | None) -> None:
     """Run both critics over every anchor and save the values of each split."""
     import torch
@@ -122,10 +134,20 @@ def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, wo
     from open_badger.training.datasets import prepare_training_data
     from open_badger.training.run import build_parser
 
-    args = build_parser().parse_args(["--config", str(config["job"]), "--all-sources"])
+    argv = ["--config", str(config["job"]), "--all-sources"]
+    if config.get("data_config"):
+        argv += ["--data-config", str(config["data_config"])]
+    args = build_parser().parse_args(argv)
     _, data_config, train_set, metadata, valid = prepare_training_data(args, held_out="valid")
     _, _, _, _, test = prepare_training_data(args, held_out="test")
     datasets = {"train": [train_set], "valid": list(valid.values()), "test": list(test.values())}
+    settings = job_settings(config)
+    if settings["episodes"] is not None:
+        datasets = {split: [d for d in (_restrict(d, settings["episodes"]) for d in subsets) if len(d)] for split, subsets in datasets.items()}
+        expected = episode_counts(settings, int(config["advantage"]["n_step"])).groupby("split").chunks.sum().to_dict()
+        found = {split: sum(len(d) for d in subsets) for split, subsets in datasets.items()}
+        if any(found[split] != expected.get(split, 0) for split in SPLITS):
+            raise ValueError(f"Anchors of the selected episodes {found} do not match the outcomes records {expected}.")
     records = load_episode_records(data_config["source"].get("outcomes_path") or Path(data_config["source"]["root"]) / OUTCOMES_RELATIVE_PATH)
     loader = loader_options(data_config, batch_size, workers)
 
@@ -202,6 +224,9 @@ def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, wo
     out.mkdir(parents=True, exist_ok=True)
     counts = {}
     for split in SPLITS:
+        if not datasets[split]:
+            counts[split] = 0
+            continue
         predictions = score(split)
         np.savez_compressed(out / f"predictions_{split}.npz", **predictions)
         counts[split] = int(len(predictions["frame"]))
@@ -256,6 +281,8 @@ def stage_labels(config: Mapping[str, Any], out: Path) -> None:
     expected = episode_counts(settings, int(config["advantage"]["n_step"])).groupby("split").chunks.sum().to_dict()
     frames = []
     for split in SPLITS:
+        if not expected.get(split, 0):
+            continue
         P = dict(np.load(out / f"predictions_{split}.npz"))
         if len(P["frame"]) != expected.get(split, 0):
             raise ValueError(f"{split}: {len(P['frame'])} scored anchors but the outcomes records give {expected.get(split, 0)} chunks.")
