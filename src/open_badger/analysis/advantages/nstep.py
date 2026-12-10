@@ -101,11 +101,6 @@ def phase_weights(phase: np.ndarray, weights: Mapping[str, float] | None = None)
     return np.array([table[name] for name in CHUNK_PHASES], dtype=np.float64)[np.asarray(phase, dtype=np.int64)]
 
 
-def labeled_length(record: Mapping[str, object]) -> int:
-    """Labeled frames of an episode: up to its first success frame for a success, else every frame."""
-    terminal = record.get("first_success_frame")
-    return int(terminal) + 1 if record.get("success") and terminal is not None else int(record["length"])  # type: ignore[arg-type]
-
 
 def anchor_count(length: int, anchor_stride: int) -> int:
     return len(range(0, length, anchor_stride))

@@ -9,18 +9,18 @@ import pytest
 import torch
 import yaml
 
-from open_badger.analysis.distances import float64_corner_error, pairwise_mean_l1
-from open_badger.analysis.metrics import (
+from open_badger.analysis.distances import run as script
+from open_badger.analysis.distances.metrics import (
     MetricConfig,
     episode_divergence,
     observation_metrics,
     sustained_run_start,
     timestep_metrics,
 )
+from open_badger.analysis.distances.store import float64_corner_error, pairwise_mean_l1
 from open_badger.data.latents import LatentCache, clip_end_frames
-from scripts import analyze_latent_distances as script
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 SMALL = MetricConfig(
     neighbor_counts=(2, 4), conditioned_counts=(2, 3), headline_k=2, separation_k=2, min_per_class=2
 )
@@ -286,7 +286,7 @@ def test_plots_and_comparisons_are_written(tmp_path, monkeypatch):
     pytest.importorskip("matplotlib")
     root, config = fake_repo(tmp_path, monkeypatch)
     assert run(config, "--stage", "distances") == 0
-    from open_badger.analysis import comparisons
+    from open_badger.analysis.distances import comparisons
 
     class Frames:
         def __init__(self, *_):

@@ -9,19 +9,17 @@ holds ``row_chunk x col_chunk x feature_chunk`` elements at a time.
 
 from __future__ import annotations
 
-import json
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
 
-from open_badger.data.latents import LatentCache, clip_end_frames
-from open_badger.training.sweeps import labeled_length
+from open_badger.analysis.common import TaskPlan
+from open_badger.data.latents import LatentCache
 
 METHODS = ("cdist", "tiled")
 
@@ -73,62 +71,6 @@ def float64_corner_error(x: torch.Tensor, distances: torch.Tensor, corner: int =
                 reference = (exact[i] - exact[j]).abs().mean().item()
                 worst = max(worst, abs(distances[i, j].item() - reference) / max(reference, 1e-30))
     return worst
-
-
-@dataclass(frozen=True)
-class TaskPlan:
-    """The episodes of one task and which of them are active at each cached timestep."""
-
-    task: str
-    task_id: int
-    episodes: tuple[int, ...]
-    lengths: tuple[int, ...]
-    success: tuple[bool, ...]
-    anchor_stride: int
-    horizon: int
-
-    @property
-    def timesteps(self) -> list[int]:
-        return list(range(0, max(self.lengths), self.anchor_stride))
-
-    def active(self, frame: int) -> list[int]:
-        """Positions (into ``episodes``) of episodes that have a cached clip at ``frame``."""
-        return [i for i, length in enumerate(self.lengths) if frame < length]
-
-    def counts(self) -> list[int]:
-        return [len(self.active(t)) for t in self.timesteps]
-
-    def clip_frames(self, position: int) -> list[int]:
-        return clip_end_frames(self.lengths[position], self.anchor_stride, self.horizon)
-
-
-def build_task_plans(
-    records: Mapping[int, Mapping[str, Any]],
-    episodes: Sequence[int],
-    tasks: Sequence[str],
-    task_names: Sequence[str],
-    *,
-    anchor_stride: int,
-    horizon: int,
-) -> list[TaskPlan]:
-    ids = {name: i for i, name in enumerate(task_names)}
-    plans = []
-    for task in tasks:
-        members = sorted(e for e in episodes if records[e]["task"] == task)
-        if not members:
-            raise ValueError(f"No selected episodes belong to task {task!r}.")
-        plans.append(
-            TaskPlan(
-                task=task,
-                task_id=ids.get(task, -1),
-                episodes=tuple(members),
-                lengths=tuple(labeled_length(records[e]) for e in members),
-                success=tuple(bool(records[e]["success"]) for e in members),
-                anchor_stride=anchor_stride,
-                horizon=horizon,
-            )
-        )
-    return plans
 
 
 def estimate_costs(plans: Sequence[TaskPlan], num_elements: int, clip_bytes: int) -> dict[str, Any]:
@@ -216,23 +158,3 @@ def load_stack(
 
     clips = list(pool.map(read, positions))
     return torch.stack(clips)
-
-
-def _plain(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return {str(k): _plain(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple, set)):
-        return [_plain(v) for v in value]
-    if isinstance(value, np.generic):
-        value = value.item()
-    if isinstance(value, float) and not np.isfinite(value):
-        return None
-    return value
-
-
-def write_json(path: Path, document: Any) -> None:
-    """Write JSON with NaN/inf as null and numpy scalars as numbers."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(_plain(document), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, path)

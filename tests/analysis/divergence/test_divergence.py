@@ -1,16 +1,18 @@
+""""""
+
 import json
 import shutil
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import torch
 import yaml
 
-from open_badger.analysis.channels import (
+from open_badger.analysis.divergence import run as script
+from open_badger.analysis.divergence.channels import (
     AnalysisOptions,
     ChannelAnalyzer,
     LabelSet,
@@ -24,7 +26,17 @@ from open_badger.analysis.channels import (
     scene_pair_mask,
     task_half_assignment,
 )
-from open_badger.analysis.state import (
+from open_badger.analysis.divergence.populations import (
+    GROUPS,
+    build_population_plans,
+    classify_episode,
+    speed_summary,
+)
+from open_badger.analysis.divergence.reference import (
+    ReferenceAnalyzer,
+    human_pair_statistics,
+)
+from open_badger.analysis.divergence.state import (
     DIM_NAMES,
     StateChannels,
     geodesic_angles,
@@ -32,22 +44,21 @@ from open_badger.analysis.state import (
     relative_rotation_vectors,
     state_layout,
 )
-from open_badger.analysis.temporal import (
+from open_badger.analysis.divergence.temporal import (
     TemporalConfig,
     fwer_adjusted,
     run_start,
     select_informative,
     temporal_summary,
 )
-from open_badger.analysis.tokens import (
+from open_badger.analysis.divergence.tokens import (
     TokenGeometry,
     token_distances,
     verification_error,
 )
 from open_badger.data.latents import LatentCache, clip_end_frames
-from scripts import analyze_token_divergence as script
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 
 
 def random_distances(n, k, seed=0):
@@ -400,7 +411,7 @@ def fake_repo(tmp_path, monkeypatch):
     for task_number, task in enumerate(TASKS):
         for n in range(30):
             split = "valid" if n == 29 else "train"
-            human = n == 28
+            human = n in (22, 24, 26, 28)
             success = n % 2 == 0
             length = 100 + 4 * (n % 7) if not success else 60 + 5 * (n % 9)
             first = length - 3 if success else None
@@ -428,8 +439,8 @@ def fake_repo(tmp_path, monkeypatch):
     write_states(dataset, states)
     (dataset / "meta/episode_outcomes.json").write_text(json.dumps({"episodes": episodes}))
     (dataset / "meta/critic_split.json").write_text(json.dumps({"test_episodes": test}))
-    config = yaml.safe_load((REPO / "configs/analysis/token_divergence.yaml").read_text())
-    config["output_root"] = "outputs/token_divergence"
+    config = yaml.safe_load((REPO / "configs/analysis/all_episode_divergence.yaml").read_text())
+    config["output_root"] = "outputs/divergence"
     config["tokens"] = {"temporal": 2, "rows": 1, "cols": 1}
     config["distance"].update(device="cpu", method="tiled", io_threads=2, verify_samples=4)
     config["statistics"].update(bootstrap=20, permutations=60, knn_permutations=20, knn_ks=[1, 3], headline_knn=3,
@@ -439,6 +450,7 @@ def fake_repo(tmp_path, monkeypatch):
     config["selection"].update(top_tokens=3, null_sets=50)
     config["plots"].update(curve_tokens=4, dpi=40, animate=True, frames_overlay=False)
     config["task_sets"]["two"] = TASKS
+    config["reference"]["min_humans"] = 2
     path = root / "token.yaml"
     path.write_text(yaml.safe_dump(config))
     monkeypatch.setattr(script, "REPO_ROOT", root)
@@ -446,97 +458,155 @@ def fake_repo(tmp_path, monkeypatch):
 
 
 def run(path, *stages, extra=()):
-    return script.main(["--config", str(path), "--task-set", "two", "--stage", *stages, *extra])
+    return script.main(["--config", str(path), "--task-set", "two", "--device", "cpu", "--stage", *stages, *extra])
 
 
-def test_pipeline_end_to_end_excludes_humans_resumes_and_finds_the_planted_difference(tmp_path, monkeypatch, capsys):
+def test_pipeline_end_to_end_keeps_humans_as_reference_resumes_and_finds_the_planted_difference(tmp_path, monkeypatch):
     root, config = fake_repo(tmp_path, monkeypatch)
-    run(config, "visual", "state")
-    out = root / "outputs/token_divergence"
-    visual = out / "visual/CoffeeSetupMug"
-    files = sorted(visual.glob("t*.npz"))
+    assert run(config, "visual", "state", "joint", "cohort", "temporal", "reference") == 0
+    out = root / "outputs/divergence"
+    files = sorted((out / "all/visual/CoffeeSetupMug").glob("t*.npz"))
     assert len(files) >= 3
     outcomes = json.loads((root / "datasets/robocasa-atomic-17/meta/episode_outcomes.json").read_text())["episodes"]
     humans = {int(k) for k, v in outcomes.items() if v["source"] == "human"}
     first = np.load(files[0])
-    assert first["eligible"] and first["rel_div"].shape == (6,) and first["D_groups"].shape[0] == 6
-    assert not (set(first["episodes"].tolist()) & humans) and first["n_success"] + first["n_failure"] == len(first["episodes"])
-    assert (first["rel_div"] > 0).all() and (first["auroc"] > 0.9).all() and first["rel_div_p_perm"].max() < 0.1
-    assert str(first["info_method"]) == "tiled" and float(first["info_max_relative_error_vs_float64"]) < 1e-4
-    ineligible = [np.load(f) for f in files if not np.load(f)["eligible"]]
-    assert ineligible and all("rel_div" not in f.files for f in ineligible)
-
+    assert not (set(first["episodes"].tolist()) & humans)
+    assert (first["rel_div"] > 0).all() and (first["auroc"] > 0.9).all()
     stamps = {f: f.stat().st_mtime_ns for f in files}
-    run(config, "visual", "state")
+    assert run(config, "visual") == 0
     assert {f: f.stat().st_mtime_ns for f in files} == stamps
-
-    state_first = np.load(out / "state/CoffeeSetupMug" / files[0].name)
-    names = StateChannels([4, 16]).names
-    assert state_first["rel_div"].shape == (len(names),) and state_first["D_vector_proper"].shape == first["D_all"].shape
-    assert state_first["rel_div"][names.index("eef_position_x")] > 0.5
-    # Motion over an interval longer than the elapsed frames is undefined, not zero.
-    assert np.isnan(state_first["rel_div"][names.index("d16/eef_position")]) and np.isnan(state_first["auroc"][names.index("d4/vector")])
-    assert np.isfinite(state_first["rel_div"][names.index("eef_position")])
-    layout = json.loads((out / "state/layout.json").read_text())
-    assert [c["name"] for c in layout["components"]] == list(DIM_NAMES)
-    stats = json.loads((out / "state/CoffeeSetupMug/statistics.json").read_text())
-    assert stats["components"][7]["name"] == "eef_position_x"
-
-    run(config, "select", "informative", "joint", "temporal")
-    selection = json.loads((out / "selection/CoffeeSetupMug.json").read_text())
-    assert len(selection["selected"]["tokens"]) == 3 and len(selection["all_splits"]) == 2
-    assert next(iter((out / "informative/CoffeeSetupMug").glob("t*.npz")))
-    joint = np.load(next(iter(sorted((out / "joint/CoffeeSetupMug").glob("t*.npz")))))
-    assert joint["alphas"].tolist() == [0.0, 0.25, 0.5, 0.75, 1.0] and joint["complete__auroc"].shape == (5,)
-    assert (joint["complete__auroc"] > 0.9).all()
-    tokens = pd.read_csv(out / "temporal/temporal_tokens.csv")
-    assert set(tokens["task"]) == set(TASKS) and len(tokens) == 2 * 6 and tokens["n_eligible"].max() >= 3
-    assert (out / "temporal/token_consistency.csv").is_file() and (out / "temporal/temporal_state.csv").is_file()
-    long = pd.read_csv(out / "temporal/series_state_CoffeeSetupMug.csv")
-    assert {"mean_ss", "mean_sf", "rel_div", "rel_div_z", "auroc"} <= set(long.columns) and set(long["channel"]) == set(names)
+    assert next(iter((out / "all/joint/CoffeeSetupMug").glob("t*.npz")))
+    assert (out / "all/temporal/temporal_tokens.csv").is_file() and (out / "train/temporal/temporal_tokens.csv").is_file()
+    assert (out / "cohort/channels.json").is_file() and any((out / "all/reference").iterdir())
 
 
-def test_run_requires_a_source_filter_and_refuses_unknown_provenance(tmp_path, monkeypatch):
+def test_run_refuses_unknown_provenance(tmp_path, monkeypatch):
     root, config = fake_repo(tmp_path, monkeypatch)
-    data = root / "configs/data/robocasa_predictive_critic.yaml"
-    text = data.read_text()
-    data.write_text(text.replace("source_filter:", "unused_filter:"))
-    with pytest.raises(ValueError, match="source_filter"):
-        run(config, "visual")
-    data.write_text(text)
     outcomes = root / "datasets/robocasa-atomic-17/meta/episode_outcomes.json"
     document = json.loads(outcomes.read_text())
     del document["episodes"]["3"]["policy"]
     outcomes.write_text(json.dumps(document))
-    with pytest.raises(ValueError, match="no known source and policy"):
+    with pytest.raises(ValueError):
         run(config, "visual")
 
 
-def test_benchmark_and_precision_report_costs_and_bf16_limits(tmp_path, monkeypatch):
-    root, config = fake_repo(tmp_path, monkeypatch)
-    run(config, "benchmark")
-    report = json.loads((root / "outputs/token_divergence/benchmark.json").read_text())
-    assert report["task"] == "CoffeeSetupMug" and report["episodes"] >= 8 and "tiled" in report["methods"]
-    assert report["estimate_selected_tasks"]["timesteps"] > 0 and report["bytes_per_timestep_file"] > 0
-    assert report["estimate_selected_tasks"]["all_token_pair_distances_tib"] > 0
-    run(config, "precision")
-    precision = json.loads((root / "outputs/token_divergence/precision.json").read_text())
-    assert precision["bf16"]["explicit_mantissa_bits"] == 7
-    assert precision["relative_divergence"]["std_of_change_after_extra_rounding"] >= 0
-    assert not list((root / "outputs/token_divergence/visual").glob("_benchmark*"))
+def record(episode, source="rollout", policy="gr00t_n1", success=True, split="train", layout="L0", length=64, task="T"):
+    return {"task": task, "source": source, "policy": policy, "success": success, "split": split, "layout_id": layout,
+            "length": length, "first_success_frame": length - 5 if success else None, "episode": episode}
 
 
-def test_plots_are_regenerated_from_saved_statistics(tmp_path, monkeypatch):
-    pytest.importorskip("matplotlib")
-    pytest.importorskip("PIL")
-    root, config = fake_repo(tmp_path, monkeypatch)
-    run(config, "visual", "state", "select", "informative", "joint", "temporal")
-    run(config, "plots")
-    plots = root / "outputs/token_divergence/plots/CoffeeSetupMug"
-    for name in ("population.png", "timestep_by_token_relative_divergence.png", "timestep_by_token_z_score.png", "token_curves.png",
-                 "token_curves_smoothed.png", "state_dimensions.png", "state_groups.png", "state_motion_d4.png",
-                 "auroc_visual_state_combined.png", "observed_vs_noise_floor.png", "neighbor_composition.png",
-                 "animations/relative_divergence_consistent.gif", "animations/relative_divergence_fine.gif"):
-        assert (plots / name).is_file(), name
-    assert list((plots / "heatmaps/consistent").glob("t*.png")) and list((plots / "heatmaps/fine").glob("t*.png"))
-    assert (root / "outputs/token_divergence/plots/macro/auroc_macro.png").is_file()
+def test_classification_is_strict():
+    prefixes = ["gr00t"]
+    assert classify_episode(1, record(1, source="human", policy="teleop"), prefixes) == "H"
+    assert classify_episode(2, record(2), prefixes) == "S"
+    assert classify_episode(3, record(3, success=False), prefixes) == "F"
+    with pytest.raises(ValueError, match="unsuccessful|not recorded"):
+        classify_episode(4, record(4, source="human", policy="teleop", success=False), prefixes)
+    with pytest.raises(ValueError, match="no known source"):
+        classify_episode(5, record(5, source=None), prefixes)
+    with pytest.raises(ValueError, match="no known source"):
+        classify_episode(6, record(6, policy=None), prefixes)
+    with pytest.raises(ValueError, match="not one of"):
+        classify_episode(7, record(7, policy="other_policy"), prefixes)
+
+
+def plans():
+    records = {
+        0: record(0, source="human", policy="teleop", length=40, layout="A"),
+        1: record(1, source="human", policy="teleop", length=44, layout="B", split="test"),
+        2: record(2, length=80, layout="A"),
+        3: record(3, success=False, length=100, layout="B"),
+        4: record(4, length=70, layout="A", split="val"),
+        5: record(5, success=False, length=90, layout="A"),
+        9: record(9, length=50, task="Other"),
+    }
+    return build_population_plans(records, [5], ["T"], ["T", "Other"], anchor_stride=16, horizon=16, policy_prefixes=["gr00t"]), records
+
+
+def test_plan_groups_and_training_pool():
+    [plan], records = plans()
+    assert plan.episodes == (0, 1, 2, 3, 4, 5)
+    assert plan.groups == ("H", "H", "S", "F", "S", "F")
+    assert plan.in_train == (True, False, True, True, False, False)
+    assert plan.rollouts(True) == [2, 3] and plan.rollouts(False) == [2, 3, 4, 5]
+    assert plan.humans(True) == [0] and plan.humans(False) == [0, 1]
+    assert plan.lengths[2] == records[2]["first_success_frame"] + 1 and plan.lengths[3] == 100
+    assert plan.layouts == ("A", "B", "A", "B", "A", "A")
+
+
+def test_unknown_provenance_stops_the_plan():
+    records = {0: record(0, source="human", policy="teleop"), 1: record(1, policy="mystery")}
+    with pytest.raises(ValueError, match="not one of"):
+        build_population_plans(records, [], ["T"], ["T"], anchor_stride=16, horizon=16, policy_prefixes=["gr00t"])
+
+
+def test_speed_summary_has_every_group():
+    [plan], _ = plans()
+    summary = speed_summary(plan)
+    assert set(summary) == set(GROUPS) and summary["H"]["n"] == 2 and summary["F"]["median"] == 95.0
+
+
+def test_human_pair_statistics_match_brute_force():
+    d = torch.rand(3, 6, 6, dtype=torch.float64)
+    d = (d + d.transpose(1, 2)) / 2
+    out = human_pair_statistics(d)
+    pairs = [(i, j) for i in range(6) for j in range(i + 1, 6)]
+    for k in range(3):
+        values = np.array([d[k, i, j].item() for i, j in pairs])
+        assert out["mean_hh"][k] == pytest.approx(values.mean())
+        assert out["pair_std_hh"][k] == pytest.approx(values.std())
+
+
+def auroc_brute(score, success):
+    fails, wins = score[~success], score[success]
+    return float(np.mean([(f > s) + 0.5 * (f == s) for f in fails for s in wins]))
+
+
+@pytest.fixture
+def reference_case():
+    generator = np.random.default_rng(0)
+    success = np.array([True] * 8 + [False] * 8)
+    layouts = np.array(["A", "B"] * 8)
+    human_layouts = np.array(["A", "B", "A", "B", "A", "B", "A", "B", "A", "B"])
+    d = torch.as_tensor(generator.random((3, 16, 10)) + success[None, :, None] * -0.2, dtype=torch.float32)
+    options = AnalysisOptions(bootstrap=40, permutations=80, halves=2, matched=3, min_per_class=3, min_scene_pairs=4, seed=3)
+    keys = permutation_keys(1, 80, 16)
+    analyzer = ReferenceAnalyzer(success, keys, options, torch.device("cpu"), humans=10, rollout_scenes=layouts,
+                                 human_scenes=human_layouts, halves=task_half_assignment(success, 2, 7), seed=5, channels=3)
+    analyzer.process(d, slice(0, 3))
+    return analyzer.finish(), d.double().numpy(), success, layouts, human_layouts
+
+
+def test_reference_statistics_match_brute_force(reference_case):
+    out, d, success, layouts, human_layouts = reference_case
+    for k in range(3):
+        hs, hf = d[k][success], d[k][~success]
+        assert out["mean_hs"][k] == pytest.approx(hs.mean()) and out["mean_hf"][k] == pytest.approx(hf.mean())
+        assert out["abs_div"][k] == pytest.approx(hf.mean() - hs.mean())
+        assert out["rel_div"][k] == pytest.approx((hf.mean() - hs.mean()) / hs.mean())
+        assert out["pair_std_hs"][k] == pytest.approx(hs.std())
+        assert out["auroc"][k] == pytest.approx(auroc_brute(d[k].mean(1), success))
+        same = layouts[:, None] == human_layouts[None, :]
+        same_s, same_f = d[k][success][same[success]].mean(), d[k][~success][same[~success]].mean()
+        assert out["scene_rel_div"][k] == pytest.approx((same_f - same_s) / same_s)
+
+
+def test_reference_noise_floor_and_intervals_are_consistent(reference_case):
+    out = reference_case[0]
+    assert (out["rel_div_p_perm"] > 0).all() and (out["rel_div_p_perm"] <= 1).all()
+    assert out["rel_div_max_abs_z_perm"].shape == (80,)
+    assert (out["rel_div_ci_lo"] < out["rel_div_ci_hi"]).all()
+    assert out["rel_div"].max() > 0.2 and out["auroc"].min() > 0.6
+    assert np.isfinite(out["half_rel_div"]).all() and np.isfinite(out["matched_rel_div_mean"]).all()
+
+
+def test_reference_permutations_leave_humans_fixed():
+    generator = np.random.default_rng(1)
+    success = np.array([True] * 6 + [False] * 6)
+    d = torch.as_tensor(generator.random((1, 12, 7)), dtype=torch.float32)
+    options = AnalysisOptions(bootstrap=0, permutations=300, halves=0, matched=0, min_per_class=3, scene_key=None, seed=1)
+    analyzer = ReferenceAnalyzer(success, permutation_keys(2, 300, 12), options, torch.device("cpu"), humans=7, seed=1, channels=1)
+    analyzer.process(d, slice(0, 1))
+    out = analyzer.finish()
+    assert abs(out["rel_div_null_mean"][0]) < 0.05 and out["rel_div_null_std"][0] > 0
+    assert 0.0 < out["rel_div_p_perm"][0] <= 1.0

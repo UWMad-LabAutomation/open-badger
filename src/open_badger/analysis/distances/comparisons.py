@@ -8,7 +8,6 @@ selection is deterministic and written next to the images so each panel can be t
 
 from __future__ import annotations
 
-import copy
 import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -17,9 +16,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from open_badger.analysis.distances import DistanceStore
-from open_badger.analysis.metrics import MetricConfig
-from open_badger.analysis.plots import pyplot
+from open_badger.analysis.common import pyplot
+from open_badger.analysis.distances.metrics import MetricConfig
+from open_badger.analysis.distances.store import DistanceStore
 
 FrameProvider = Callable[[int, int], list[np.ndarray]]
 
@@ -201,30 +200,3 @@ def make_comparisons(
     (out / "selected.json").parent.mkdir(parents=True, exist_ok=True)
     (out / "selected.json").write_text(json.dumps(selected, indent=2, default=float) + "\n", encoding="utf-8")
     return figures
-
-
-class DatasetFrames:
-    """Camera frames of any episode and frame, decoded from the dataset videos on demand."""
-
-    def __init__(self, data_config: Mapping[str, Any]) -> None:
-        from open_badger.data import open_lerobot_dataset
-
-        config = copy.deepcopy(dict(data_config))
-        config["source"] = {**config["source"], "episodes": None}
-        config["sampling"] = {**(config.get("sampling") or {}), "observation_history_steps": 1, "action_horizon": 0}
-        config.pop("latents", None)
-        self.dataset = open_lerobot_dataset(config)
-        self.keys = list(config["features"]["image_keys"])
-        self._cache: dict[tuple[int, int], list[np.ndarray]] = {}
-
-    def __call__(self, episode: int, frame: int) -> list[np.ndarray]:
-        if (episode, frame) not in self._cache:
-            start = int(self.dataset.meta.episodes[int(episode)]["dataset_from_index"])
-            item = self.dataset[start + frame]
-            images = []
-            for key in self.keys:
-                image = item[key]
-                image = image[-1] if image.ndim == 4 else image
-                images.append((image.permute(1, 2, 0).clamp(0, 1) * 255).round().byte().numpy())
-            self._cache[(episode, frame)] = images
-        return self._cache[(episode, frame)]

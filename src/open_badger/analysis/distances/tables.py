@@ -5,14 +5,14 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from open_badger.analysis.distances import DistanceStore
-from open_badger.analysis.metrics import (
+from open_badger.analysis.distances.metrics import (
     MetricConfig,
     episode_divergence,
     observation_metrics,
     summarize_task,
     timestep_metrics,
 )
+from open_badger.analysis.distances.store import DistanceStore
 
 
 def task_tables(

@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from open_badger.analysis.tokens import StatStore
+from open_badger.analysis.divergence.tokens import StatStore
 
 STAT_FAMILIES = ("rel_div", "auroc", "knn_auroc")
 

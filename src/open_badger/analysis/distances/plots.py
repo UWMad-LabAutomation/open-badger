@@ -8,33 +8,19 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from open_badger.analysis.distances import DistanceStore
-from open_badger.analysis.metrics import MetricConfig
+from open_badger.analysis.common import (
+    FAILURE_COLOR,
+    SUCCESS_COLOR,
+    pyplot,
+    save_figure,
+)
+from open_badger.analysis.distances.metrics import MetricConfig
+from open_badger.analysis.distances.store import DistanceStore
 
-SUCCESS_COLOR, FAILURE_COLOR = "#1b7837", "#b2182b"
 OUTCOME_COLORS = {True: SUCCESS_COLOR, False: FAILURE_COLOR}
+
+
 OUTCOME_NAMES = {True: "successful episodes", False: "failed episodes"}
-
-
-def pyplot():
-    try:
-        import matplotlib
-
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError as error:  # pragma: no cover - depends on the image
-        raise RuntimeError(
-            "Plotting needs matplotlib; rebuild the image (./container.sh build) or run the "
-            "`metrics` stage without plots."
-        ) from error
-    return plt
-
-
-def _save(fig, path: Path, dpi: int) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=dpi, bbox_inches="tight")
-    pyplot().close(fig)
-    return path
 
 
 def _counts_axes(plt, rows: int = 1, height: float = 3.6):
@@ -89,7 +75,7 @@ def plot_heatmaps(store: DistanceStore, task: str, frames: Sequence[int], path: 
         ax.set_title(f"{task}\nframe {frame}: {int(success.sum())} success | {int((~success).sum())} failure", fontsize=8)
         ax.set_xlabel("episodes (successes, then failures)", fontsize=7)
         fig.colorbar(image, ax=ax, fraction=0.046, label="mean |dz|")
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_distance_distributions(timesteps: pd.DataFrame, path: Path, dpi: int) -> Path:
@@ -109,7 +95,7 @@ def plot_distance_distributions(timesteps: pd.DataFrame, path: Path, dpi: int) -
     counts.set_ylabel("pairs")
     counts.set_xlabel("frame")
     ax.set_title(f"{timesteps['task'].iloc[0]}: pairwise distance distributions")
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_neighbor_fraction(observations: pd.DataFrame, k: int, min_n: int, path: Path, dpi: int) -> Path:
@@ -124,7 +110,7 @@ def plot_neighbor_fraction(observations: pd.DataFrame, k: int, min_n: int, path:
     ax.legend(fontsize=7)
     ax.set_title(f"{observations['task'].iloc[0]}: neighbor success fraction by query outcome")
     _count_panel(counts, observations)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_entropy(observations: pd.DataFrame, k: int, min_n: int, path: Path, dpi: int) -> Path:
@@ -137,7 +123,7 @@ def plot_entropy(observations: pd.DataFrame, k: int, min_n: int, path: Path, dpi
     ax.legend(fontsize=7)
     ax.set_title(f"{observations['task'].iloc[0]}: neighbor outcome entropy")
     _count_panel(counts, observations)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_separability(timesteps: pd.DataFrame, config: MetricConfig, path: Path, dpi: int) -> Path:
@@ -167,7 +153,7 @@ def plot_separability(timesteps: pd.DataFrame, config: MetricConfig, path: Path,
     counts.legend(fontsize=6, loc="upper right")
     counts.set_ylabel("episodes")
     counts.set_xlabel("frame")
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_population(timesteps: pd.DataFrame, path: Path, dpi: int) -> Path:
@@ -182,7 +168,7 @@ def plot_population(timesteps: pd.DataFrame, path: Path, dpi: int) -> Path:
     share.set_ylabel("failure share")
     share.set_xlabel("frame")
     share.set_ylim(0, 1)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_separation(observations: pd.DataFrame, k: int, min_n: int, path: Path, dpi: int) -> Path:
@@ -197,7 +183,7 @@ def plot_separation(observations: pd.DataFrame, k: int, min_n: int, path: Path, 
     ax.legend(fontsize=7)
     ax.set_title(f"{observations['task'].iloc[0]}: signed separation score")
     _count_panel(counts, observations)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_episode_traces(observations: pd.DataFrame, config: MetricConfig, path: Path, dpi: int) -> Path:
@@ -223,7 +209,7 @@ def plot_episode_traces(observations: pd.DataFrame, config: MetricConfig, path: 
         ax.set_xlabel("frame")
     axes[0, 0].legend(fontsize=7)
     fig.suptitle(f"{observations['task'].iloc[0]}: individual episode traces (thick: mean over active episodes)")
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_divergence(episodes: pd.DataFrame, stride: int, path: Path, dpi: int) -> Path:
@@ -246,7 +232,7 @@ def plot_divergence(episodes: pd.DataFrame, stride: int, path: Path, dpi: int) -
     axes[0].set_ylabel("episodes")
     axes[0].legend(fontsize=7)
     fig.suptitle(f"{episodes['task'].iloc[0]}: candidate divergence points (successful episodes are the null baseline)")
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_same_vs_opposite(observations: pd.DataFrame, min_n: int, path: Path, dpi: int) -> Path:
@@ -261,7 +247,7 @@ def plot_same_vs_opposite(observations: pd.DataFrame, min_n: int, path: Path, dp
         ax.legend(fontsize=7)
     axes[0].set_ylabel("mean |dz| to nearest neighbor")
     fig.suptitle(f"{observations['task'].iloc[0]}: same- versus opposite-outcome nearest distance")
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_macro(timesteps: dict[str, pd.DataFrame], macro: pd.DataFrame, config: MetricConfig, path: Path, dpi: int) -> Path:
@@ -279,7 +265,7 @@ def plot_macro(timesteps: dict[str, pd.DataFrame], macro: pd.DataFrame, config: 
     counts.plot(macro["timestep"], macro["n_tasks_valid"], color="black")
     counts.set_ylabel("tasks")
     counts.set_xlabel("frame")
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def task_plots(

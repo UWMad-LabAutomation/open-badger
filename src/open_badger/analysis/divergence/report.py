@@ -14,9 +14,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from open_badger.analysis.plots import FAILURE_COLOR, SUCCESS_COLOR, pyplot
-from open_badger.analysis.populations import GROUPS, SETS, speed_summary
-from open_badger.analysis.temporal import load_series
+from open_badger.analysis.common import (
+    FAILURE_COLOR,
+    SUCCESS_COLOR,
+    correlation,
+    pyplot,
+    save_figure,
+)
+from open_badger.analysis.divergence.populations import GROUPS, SETS, speed_summary
+from open_badger.analysis.divergence.temporal import load_series
 
 HUMAN_COLOR = "#2166ac"
 FAMILIES = {"visual": 1.0, "joint": 0.5, "state": 0.0}
@@ -96,10 +102,6 @@ def _read(path: Path) -> pd.DataFrame:
     return pd.read_csv(path) if path.is_file() else pd.DataFrame()
 
 
-def _corr(a: np.ndarray, b: np.ndarray) -> float:
-    ok = np.isfinite(a) & np.isfinite(b)
-    return float(np.corrcoef(a[ok], b[ok])[0, 1]) if ok.sum() >= 3 and a[ok].std() > 0 and b[ok].std() > 0 else float("nan")
-
 
 def reproducibility_table(setup) -> pd.DataFrame:
     alphas = [float(a) for a in setup.config["joint"]["alphas"]]
@@ -121,17 +123,17 @@ def reproducibility_table(setup) -> pd.DataFrame:
                     if half is not None:
                         pairs = half.shape[1] // 2
                         a, b = half[:, 0:2 * pairs:2, k], half[:, 1:2 * pairs:2, k]
-                        row["split_half_corr"] = float(np.nanmean([_corr(a[:, i], b[:, i]) for i in range(pairs)])) if pairs else np.nan
+                        row["split_half_corr"] = float(np.nanmean([correlation(a[:, i], b[:, i]) for i in range(pairs)])) if pairs else np.nan
                         both = np.isfinite(a) & np.isfinite(b) & (a != 0) & (b != 0)
                         row["split_half_sign_agreement"] = float((np.sign(a[both]) == np.sign(b[both])).mean()) if both.any() else np.nan
                     matched = series.arrays.get(f"{prefix}matched_rel_div_mean")
                     if matched is not None:
-                        row["matched_corr"] = _corr(rel[:, k], matched[:, k])
+                        row["matched_corr"] = correlation(rel[:, k], matched[:, k])
                         row["matched_mean_diff"] = float(np.nanmean(matched[:, k] - rel[:, k]))
                         row["matched_std_mean"] = float(np.nanmean(series.arrays[f"{prefix}matched_rel_div_std"][:, k]))
                     scene = series.arrays.get(f"{prefix}scene_rel_div")
                     if scene is not None:
-                        row["same_layout_corr"] = _corr(rel[:, k], scene[:, k])
+                        row["same_layout_corr"] = correlation(rel[:, k], scene[:, k])
                         row["same_layout_mean_rel_div"] = float(np.nanmean(scene[:, k]))
                         row["mean_rel_div"] = float(np.nanmean(rel[:, k]))
                         z = series.arrays.get(f"{prefix}scene_rel_div_z")
@@ -152,13 +154,6 @@ def _grid(plt, count: int, columns: int = 4, height: float = 2.3):
     return fig, axes.ravel()
 
 
-def _save(fig, path: Path, dpi: int) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=dpi, bbox_inches="tight")
-    pyplot().close(fig)
-    return path
-
-
 def plot_attrition(setup, attrition: pd.DataFrame, path: Path, dpi: int) -> Path:
     plt = pyplot()
     fig, axes = _grid(plt, len(setup.plans))
@@ -171,7 +166,7 @@ def plot_attrition(setup, attrition: pd.DataFrame, path: Path, dpi: int) -> Path
         ax.tick_params(labelsize=7)
     axes[0].legend(fontsize=7)
     fig.suptitle("episodes still active per population (all episodes); dashed: minimum per outcome", fontsize=9)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_speed(setup, path: Path, dpi: int) -> Path:
@@ -189,7 +184,7 @@ def plot_speed(setup, path: Path, dpi: int) -> Path:
     ax.set_xticks(positions, labels, rotation=75, ha="right", fontsize=7)
     ax.set_ylabel("labeled episode length (frames)")
     ax.set_title("episode length: H (blue), S (green), F (red)", fontsize=9)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_distributions(setup, table: pd.DataFrame, family: str, path: Path, dpi: int) -> Path | None:
@@ -208,7 +203,7 @@ def plot_distributions(setup, table: pd.DataFrame, family: str, path: Path, dpi:
         ax.tick_params(labelsize=7)
     axes[0].legend(fontsize=6, ncol=3)
     fig.suptitle(f"mean pairwise distance, {family} channel (normalised by the mean rollout-rollout distance)", fontsize=9)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_reference(setup, name: str, family: str, path: Path, dpi: int) -> Path | None:
@@ -236,7 +231,7 @@ def plot_reference(setup, name: str, family: str, path: Path, dpi: int) -> Path 
         return None
     axes[0].legend(fontsize=6)
     fig.suptitle(f"{name} set, {family}: relative divergence with permutation noise floor (mean ± 2 sd)", fontsize=9)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_auroc(setup, name: str, family: str, path: Path, dpi: int) -> Path | None:
@@ -260,7 +255,7 @@ def plot_auroc(setup, name: str, family: str, path: Path, dpi: int) -> Path | No
         plt.close(fig)
         return None
     fig.suptitle(f"{name} set, {family}: AUROC (purple: distance discriminant, orange: mean distance to humans)", fontsize=9)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 def plot_consolidated(setup, name: str, path: Path, dpi: int) -> Path | None:
@@ -291,7 +286,7 @@ def plot_consolidated(setup, name: str, path: Path, dpi: int) -> Path | None:
         ax.set_xlabel("frame", fontsize=8)
         fig.colorbar(image, ax=ax, shrink=0.8)
     fig.suptitle(f"{name} set: relative divergence of all tasks (blank: timestep excluded)", fontsize=10)
-    return _save(fig, path, dpi)
+    return save_figure(fig, path, dpi)
 
 
 # ---- report ----------------------------------------------------------------------------------

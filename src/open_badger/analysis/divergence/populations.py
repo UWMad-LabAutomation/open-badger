@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy as np
 
-from open_badger.analysis.distances import TaskPlan
+from open_badger.analysis.common import TaskPlan
 from open_badger.training.sweeps import labeled_length
 
 GROUPS = ("H", "S", "F")

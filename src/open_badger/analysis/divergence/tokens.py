@@ -18,8 +18,8 @@ from typing import Any
 import numpy as np
 import torch
 
-from open_badger.analysis.channels import AnalysisOptions, ChannelAnalyzer
-from open_badger.analysis.distances import TaskPlan
+from open_badger.analysis.common import TaskPlan
+from open_badger.analysis.divergence.channels import AnalysisOptions, ChannelAnalyzer
 from open_badger.data.latents import LatentCache
 
 

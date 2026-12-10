@@ -19,7 +19,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from open_badger.analysis.channels import (
+from open_badger.analysis.divergence.channels import (
     AnalysisOptions,
     ChannelAnalyzer,
     LabelSet,

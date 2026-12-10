@@ -13,9 +13,14 @@ from typing import Any
 
 import numpy as np
 
-from open_badger.analysis.plots import FAILURE_COLOR, SUCCESS_COLOR, pyplot
-from open_badger.analysis.state import StateChannels
-from open_badger.analysis.temporal import (
+from open_badger.analysis.common import (
+    FAILURE_COLOR,
+    SUCCESS_COLOR,
+    pyplot,
+    save_figure,
+)
+from open_badger.analysis.divergence.state import StateChannels
+from open_badger.analysis.divergence.temporal import (
     TemporalConfig,
     fwer_adjusted,
     load_series,
@@ -23,13 +28,6 @@ from open_badger.analysis.temporal import (
 )
 
 CAMERA_LABELS = ("agentview left", "agentview right", "eye in hand")
-
-
-def _save(fig, path: Path, dpi: int) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=dpi, bbox_inches="tight")
-    pyplot().close(fig)
-    return path
 
 
 def _limit(values: np.ndarray, percentile: float) -> float:
@@ -85,7 +83,7 @@ def plot_heatmaps(setup, series, p_step, path: Path, every: int) -> list[Path]:
         ):
             fig = _heatmap_figure(plt, grids, max(vlim, 1e-12), f"{info}\n{name} scale +/-{vlim:.3g}", dots,
                                   len(geometry.cameras), geometry.temporal)
-            out.append(_save(fig, path / name / f"t{frame:05d}.png", int(setup.config["plots"]["dpi"])))
+            out.append(save_figure(fig, path / name / f"t{frame:05d}.png", int(setup.config["plots"]["dpi"])))
     return out
 
 
@@ -145,7 +143,7 @@ def plot_timestep_token(setup, series, p_task, path: Path) -> list[Path]:
         ax.set_ylabel("frame")
         ax.set_title(f"{series.task}: {label}, every token at every eligible timestep (gaps: too few of one outcome)")
         fig.colorbar(image, ax=ax, label=label)
-        out.append(_save(fig, path / f"timestep_by_token_{name}.png", int(setup.config["plots"]["dpi"])))
+        out.append(save_figure(fig, path / f"timestep_by_token_{name}.png", int(setup.config["plots"]["dpi"])))
     return out
 
 
@@ -187,7 +185,7 @@ def plot_token_curves(setup, series, p_task, table_rank: np.ndarray, path: Path)
     _tidy_legend(fig, axes[0, 0])
     fig.supxlabel("frame")
     fig.supylabel("relative divergence")
-    out = [_save(fig, path / "token_curves.png", dpi)]
+    out = [save_figure(fig, path / "token_curves.png", dpi)]
     fig, axes = plt.subplots(rows, cols, figsize=(4.2 * cols, 2.8 * rows), sharex=True, squeeze=False)
     window = setup.temporal.smooth_window
     for ax, k in zip(axes.ravel(), top):
@@ -197,7 +195,7 @@ def plot_token_curves(setup, series, p_task, table_rank: np.ndarray, path: Path)
         ax.axhline(0, color="k", lw=0.4)
         ax.set_title(f"token {k}", fontsize=8)
     fig.suptitle("Supplementary: smoothed relative divergence (the unsmoothed curves are in token_curves.png)", fontsize=9)
-    out.append(_save(fig, path / "token_curves_smoothed.png", dpi))
+    out.append(save_figure(fig, path / "token_curves_smoothed.png", dpi))
     return out
 
 
@@ -222,7 +220,7 @@ def plot_state_curves(setup, series, p_task, path: Path) -> list[Path]:
         fig.supxlabel("frame")
         fig.supylabel("relative divergence")
         fig.suptitle(f"{series.task}: {title}", fontsize=10)
-        out.append(_save(fig, path / f"{title}.png", dpi))
+        out.append(save_figure(fig, path / f"{title}.png", dpi))
     return out
 
 
@@ -255,7 +253,7 @@ def plot_auroc(setup, joint, path: Path) -> list[Path]:
         ax.set_xlabel("frame")
     axes[0, 0].set_ylabel("leave-one-out AUROC (mean-distance discriminant)")
     axes[0, -1].legend(fontsize=7)
-    return [_save(fig, path / "auroc_visual_state_combined.png", int(setup.config["plots"]["dpi"]))]
+    return [save_figure(fig, path / "auroc_visual_state_combined.png", int(setup.config["plots"]["dpi"]))]
 
 
 def plot_noise_floor(setup, joint, state, tokens, p_task_tokens, top_token: int, path: Path) -> list[Path]:
@@ -284,7 +282,7 @@ def plot_noise_floor(setup, joint, state, tokens, p_task_tokens, top_token: int,
     axes[1, 0].set_xlabel("frame")
     _tidy_legend(fig, axes[0, 0])
     fig.suptitle(f"{joint.task}: observed divergence against the shuffled-label noise floor", fontsize=10)
-    return [_save(fig, path / "observed_vs_noise_floor.png", int(setup.config["plots"]["dpi"]))]
+    return [save_figure(fig, path / "observed_vs_noise_floor.png", int(setup.config["plots"]["dpi"]))]
 
 
 def plot_composition(setup, joint, state, path: Path) -> list[Path]:
@@ -309,7 +307,7 @@ def plot_composition(setup, joint, state, path: Path) -> list[Path]:
         ax.set_xlabel("frame")
     axes[0, 0].set_ylabel(f"fraction of {k_name} nearest neighbours that failed")
     axes[0, 0].legend(fontsize=7)
-    return [_save(fig, path / "neighbor_composition.png", int(setup.config["plots"]["dpi"]))]
+    return [save_figure(fig, path / "neighbor_composition.png", int(setup.config["plots"]["dpi"]))]
 
 
 def plot_population(setup, series, path: Path) -> list[Path]:
@@ -322,7 +320,7 @@ def plot_population(setup, series, path: Path) -> list[Path]:
     ax.set_ylabel("episodes still active")
     ax.set_title(f"{series.task}: population per outcome (timesteps below the minimum are excluded)", fontsize=9)
     ax.legend(fontsize=8)
-    return [_save(fig, path / "population.png", int(setup.config["plots"]["dpi"]))]
+    return [save_figure(fig, path / "population.png", int(setup.config["plots"]["dpi"]))]
 
 
 def plot_overlay(setup, series, selection: dict[str, np.ndarray], plan, path: Path) -> list[Path]:
@@ -331,7 +329,7 @@ def plot_overlay(setup, series, selection: dict[str, np.ndarray], plan, path: Pa
 
     from matplotlib.patches import Rectangle
 
-    from open_badger.analysis.comparisons import DatasetFrames
+    from open_badger.analysis.common import DatasetFrames
 
     plt = pyplot()
     config = copy.deepcopy(dict(setup.data_config))
@@ -370,7 +368,7 @@ def plot_overlay(setup, series, selection: dict[str, np.ndarray], plan, path: Pa
                 ax.set_yticks([])
                 ax.set_title(f"{label}, episode {plan.episodes[position]}, {CAMERA_LABELS[c] if len(geometry.cameras) == 3 else c}", fontsize=8)
         fig.suptitle(f"{plan.task} frame {frame}: informative tokens (red: failure-like, green: success-like; opacity ~ weight)", fontsize=9)
-        out.append(_save(fig, path / f"informative_tokens_t{frame:05d}.png", int(setup.config["plots"]["dpi"])))
+        out.append(save_figure(fig, path / f"informative_tokens_t{frame:05d}.png", int(setup.config["plots"]["dpi"])))
     return out
 
 
@@ -448,4 +446,4 @@ def _macro_auroc(setup, joint_by_task: dict[str, Any], path: Path) -> None:
     ax.set_ylabel("failure AUROC, mean over tasks with enough episodes")
     ax.set_title("Visual-only, state-only and combined (complete visual representation)", fontsize=9)
     ax.legend(fontsize=7)
-    _save(fig, path / "auroc_macro.png", int(setup.config["plots"]["dpi"]))
+    save_figure(fig, path / "auroc_macro.png", int(setup.config["plots"]["dpi"]))
