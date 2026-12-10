@@ -286,7 +286,7 @@ def test_plots_and_comparisons_are_written(tmp_path, monkeypatch):
     pytest.importorskip("matplotlib")
     root, config = fake_repo(tmp_path, monkeypatch)
     assert run(config, "--stage", "distances") == 0
-    from open_badger.analysis.distances import comparisons
+    from open_badger.analysis import common
 
     class Frames:
         def __init__(self, *_):
@@ -296,7 +296,7 @@ def test_plots_and_comparisons_are_written(tmp_path, monkeypatch):
             rng = np.random.default_rng(episode * 1000 + frame)
             return [rng.integers(0, 255, (16, 16, 3), dtype=np.uint8) for _ in range(3)]
 
-    monkeypatch.setattr(comparisons, "DatasetFrames", Frames)
+    monkeypatch.setattr(common, "DatasetFrames", Frames)
     monkeypatch.setattr(script.Setup, "data_config_for_frames", lambda self: {})
     assert run(config, "--stage", "metrics", "--no-wandb") == 0
     out = root / "outputs/latent_analysis"

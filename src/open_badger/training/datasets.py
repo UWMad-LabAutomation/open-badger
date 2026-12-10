@@ -132,15 +132,15 @@ def prepare_training_data(
         )
     else:
         validation_episodes = split_validation(data_config, candidates, outcomes, records)
-    latent_options = latent_options(data_config, model_config, full) if data_config.get("latents") else None
+    latent_settings = latent_options(data_config, model_config, full) if data_config.get("latents") else None
 
     def wrap(dataset: Any) -> Dataset:
         if not value_config:
             return dataset
-        if latent_options is not None:
+        if latent_settings is not None:
             return LatentWindowDataset(
                 dataset, outcomes, value_config, config=return_config,
-                terminal_frames=terminal_frames, records=records, **latent_options,
+                terminal_frames=terminal_frames, records=records, **latent_settings,
             )
         return ReturnLabeledDataset(
             dataset, outcomes, value_config, config=return_config, terminal_frames=terminal_frames

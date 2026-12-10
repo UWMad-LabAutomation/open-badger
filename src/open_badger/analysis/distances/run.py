@@ -302,10 +302,8 @@ def run_metrics(setup: Setup, args: argparse.Namespace) -> None:
                 heatmap_frames=int(config["plots"]["heatmap_frames"]),
             )
             if (config.get("observations", {}) or {}).get("enabled", True) and not args.no_comparisons:
-                from open_badger.analysis.distances.comparisons import (
-                    DatasetFrames,
-                    make_comparisons,
-                )
+                from open_badger.analysis.common import DatasetFrames
+                from open_badger.analysis.distances.comparisons import make_comparisons
 
                 provider = provider or DatasetFrames(setup.data_config_for_frames())
                 comparison_paths[task] = make_comparisons(
