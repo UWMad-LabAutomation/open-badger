@@ -1,14 +1,14 @@
 """Run the experiments of a sweep config one after another with the ordinary training entrypoint.
 
 Each experiment gets a generated job YAML (subset episode lists as ``data.overrides``), its own
-checkpoint directory, log file and W&B run, and is trained in a fresh ``scripts/train.py`` process,
+checkpoint directory, log file and W&B run, and is trained in a fresh ``badger train`` process,
 so GPU memory is released between experiments. A failed experiment is logged and the sweep goes on.
 
-  python scripts/run_sweep.py --dry-run                      # print the plan, launch nothing
-  python scripts/run_sweep.py                                # every experiment of every sweep
-  python scripts/run_sweep.py --sweep A                      # one sweep
-  python scripts/run_sweep.py --experiment B_t06             # one experiment
-  python scripts/run_sweep.py --resume                       # continue an interrupted sweep
+  badger sweep --dry-run                      # print the plan, launch nothing
+  badger sweep                                # every experiment of every sweep
+  badger sweep --sweep A                      # one sweep
+  badger sweep --experiment B_t06             # one experiment
+  badger sweep --resume                       # continue an interrupted sweep
 """
 
 from __future__ import annotations
@@ -184,7 +184,7 @@ def write_results(plan: SweepPlan) -> list[dict[str, Any]]:
 
 def _command(plan: SweepPlan, experiment: ExperimentPlan, layout: Layout, status: Mapping[str, Any], wandb: bool) -> list[str]:
     command = [
-        sys.executable, "-u", str(REPO_ROOT / "scripts/train.py"),
+        sys.executable, "-u", "-m", "open_badger", "train",
         "--config", str(layout.job),
         "--checkpoint-dir", str(layout.checkpoints),
         "--resume-from", "auto",
@@ -305,7 +305,7 @@ def _preflight(plan: SweepPlan, selected: list[ExperimentPlan], *, resume: bool,
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Parser of ``scripts/run_sweep.py``."""
+    """Parser of ``badger sweep``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/sweeps/critic_scaling.yaml")
     parser.add_argument("--sweep", nargs="+", default=["all"], help="Sweep keys from the config (A, B) or 'all'.")

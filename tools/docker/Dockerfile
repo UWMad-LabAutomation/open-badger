@@ -50,7 +50,6 @@ RUN python3 -m pip install fla-core==0.6.1
 
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
-COPY scripts/ ./scripts/
 COPY configs/ ./configs/
 
 # Install Open Badger and all current development/training extras. The extra

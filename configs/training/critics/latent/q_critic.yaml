@@ -1,4 +1,4 @@
-# Predictive V-JEPA Q critic on RoboCasa (cache latents first with scripts/encode_latents.py).
+# Predictive V-JEPA Q critic on RoboCasa (cache latents first with badger encode-latents).
 
 model:
   config: ../../../models/critics/vjepa2.1-vitb.yaml

@@ -1,4 +1,4 @@
-"""Build SageMaker training-job requests that run ``scripts/train.py`` in the project image.
+"""Build SageMaker training-job requests that run ``badger train`` in the project image.
 
 The image carries the dependencies; the project code is shipped separately as an S3
 tarball and unpacked at job start, so editing code does not require rebuilding and
@@ -20,7 +20,7 @@ DATASET_DIR = "/opt/ml/input/data/dataset"
 CODE_ARCHIVE = "/opt/ml/input/data/code/code.tar.gz"
 CHECKPOINT_DIR = "/opt/ml/checkpoints"
 OUTPUT_DATA_DIR = "/opt/ml/output/data"
-PACKAGED_DIRECTORIES = ("src", "scripts", "configs")
+PACKAGED_DIRECTORIES = ("src", "configs")
 SECRET_ENVIRONMENT = ("WANDB_API_KEY", "HF_TOKEN")
 REQUIRED_FIELDS = ("region", "role_arn", "image_uri", "s3.bucket", "s3.dataset_uri")
 
@@ -63,7 +63,7 @@ def job_s3_uris(config: Mapping[str, Any], job_name: str) -> dict[str, str]:
 
 
 def package_code(root: str | Path, destination: str | Path) -> Path:
-    """Write a tar.gz of ``src/``, ``scripts/`` and ``configs/`` (no caches or egg-info)."""
+    """Write a tar.gz of ``src/`` and ``configs/`` (no caches or egg-info)."""
     root_path = Path(root)
 
     def keep(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
@@ -84,7 +84,7 @@ def build_train_args(
     job_name: str,
     extra_args: Sequence[str] = (),
 ) -> list[str]:
-    """``scripts/train.py`` arguments mapping the job onto SageMaker's /opt/ml paths."""
+    """``badger train`` arguments mapping the job onto SageMaker's /opt/ml paths."""
     training = config.get("training", {}) or {}
     wandb = config.get("wandb", {}) or {}
     args = [
@@ -111,8 +111,8 @@ def build_train_args(
 # ``bash -c SCRIPT train ARGS...`` makes each ContainerArguments element a separate "$@" word, so
 # the script stays short. SageMaker limits every entrypoint/argument element to 256 characters.
 ENTRYPOINT_SCRIPT = (
-    f"set -euo pipefail; cd {IMAGE_ROOT}; rm -rf src/open_badger scripts configs; "
-    f'tar -xzf {CODE_ARCHIVE} -C {IMAGE_ROOT}; exec python3 scripts/train.py "$@"'
+    f"set -euo pipefail; cd {IMAGE_ROOT}; rm -rf src/open_badger configs; "
+    f'tar -xzf {CODE_ARCHIVE} -C {IMAGE_ROOT}; exec python3 -m open_badger train "$@"'
 )
 MAX_CONTAINER_ARGUMENT_CHARS = 256
 MAX_ENVIRONMENT_VALUE_CHARS = 512

@@ -22,8 +22,8 @@ Open Badger trains robot policies and the value critics that score them. Two tra
 
 ```bash
 ./container.sh build                                   # CUDA development image (open-badger:dev)
-./container.sh run python3 scripts/train.py --help     # every training option
-./container.sh run python3 scripts/train.py --config configs/training/critics/latent/state_value.yaml \
+./container.sh run badger train --help     # every training option
+./container.sh run badger train --config configs/training/critics/latent/state_value.yaml \
   --checkpoint-dir outputs/checkpoints/my-run
 ```
 
@@ -45,7 +45,7 @@ configs/
 ├── sweeps/                    Sequential experiment sweeps
 ├── analysis/                  distances.yaml, divergence.yaml, advantages.yaml
 └── launch/                    SageMaker settings
-scripts/                       Thin command-line entry points; each calls a library main()
+src/open_badger/cli.py         The `badger` command: every workflow as a subcommand
 src/open_badger/
 ├── config.py                  Job composition (model and data files, variants, overrides)
 ├── models/                    base.py (registry), vla/, critics/ (recap, image, latent, layers, weighting), vjepa.py

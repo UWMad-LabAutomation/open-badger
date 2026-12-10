@@ -16,7 +16,7 @@ source_filter:
   sources: [rollout]
   policy_prefixes: [gr00t]
 
-# Fixed test episodes and train-only q01/q99 (scripts/make_critic_split.py).
+# Fixed test episodes and train-only q01/q99 (badger critic-split).
 split:
   path: datasets/robocasa-atomic-17/meta/critic_split.json
 

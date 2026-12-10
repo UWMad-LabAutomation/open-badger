@@ -13,7 +13,7 @@
 #
 # Loss: mean(weight * value cross-entropy) / normalizer + 10 * prediction loss. The normalizer is the
 # mean weight over all training anchors, computed once before training. Evaluation (validation and
-# scripts/evaluate_value.py) is always unweighted.
+# badger evaluate value) is always unweighted.
 
 model:
   config: ../../../../models/critics/vjepa2.1-vitb.yaml

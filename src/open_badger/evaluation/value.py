@@ -11,7 +11,7 @@ critic trained without weighting (or with actions) is scored on the same phases;
 for critics trained with human demonstrations under the rollout-only data config. "Bin MAE" is
 ``expected_abs_bin_error``: mean |expected bin - target bin|.
 
-    python scripts/evaluate_value.py         --config configs/training/critics/latent/experiments/state_value_divergence_weighted.yaml         --checkpoint outputs/checkpoints/<run>/latent_critic/local/full_finetune/best --split valid"""
+    badger evaluate value         --config configs/training/critics/latent/experiments/state_value_divergence_weighted.yaml         --checkpoint outputs/checkpoints/<run>/latent_critic/local/full_finetune/best --split valid"""
 
 from __future__ import annotations
 
@@ -172,7 +172,7 @@ def generalization_gap(held: Mapping[str, list[dict[str, Any]]], train: Mapping[
     return rows
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parser of ``scripts/evaluate_value.py``."""
+    """Parser of ``badger evaluate value``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True, help="Training config of the critic.")
     parser.add_argument("--data-config", type=Path)

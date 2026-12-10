@@ -77,7 +77,7 @@ def test_entrypoint_unpacks_code_then_trains_with_cloud_paths_and_wandb_identity
 
     assert script.startswith("set -euo pipefail")
     assert "tar -xzf /opt/ml/input/data/code/code.tar.gz -C /workspace/open-badger" in script
-    assert script.endswith('exec python3 scripts/train.py "$@"')
+    assert script.endswith('exec python3 -m open_badger train "$@"')
     # Every training argument is its own element, in order, with no shell quoting involved.
     assert args[:2] == ["--config", "configs/training/critics/recap/qwen3.5-2b.yaml"]
     assert ["--data-root", "/opt/ml/input/data/dataset"] == args[args.index("--data-root"):][:2]
@@ -153,20 +153,20 @@ def test_missing_fields_and_placeholders():
 def make_repo(root):
     for path in (
         "src/open_badger/__init__.py", "src/open_badger/__pycache__/x.pyc",
-        "src/open_badger.egg-info/PKG-INFO", "scripts/train.py", "configs/a.yaml", "datasets/big.bin",
+        "src/open_badger.egg-info/PKG-INFO", "badger train", "configs/a.yaml", "datasets/big.bin",
     ):
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text("x")
 
 
-def test_package_code_ships_source_scripts_and_configs_only(tmp_path):
+def test_package_code_ships_source_and_configs_only(tmp_path):
     make_repo(tmp_path)
 
     archive = package_code(tmp_path, tmp_path / "code.tar.gz")
 
     with tarfile.open(archive) as tar:
         names = set(tar.getnames())
-    assert {"src/open_badger/__init__.py", "scripts/train.py", "configs/a.yaml"} <= names
+    assert {"src/open_badger/__init__.py", "configs/a.yaml"} <= names
     assert not any("__pycache__" in n or "egg-info" in n or n.startswith("datasets") for n in names)
 
 

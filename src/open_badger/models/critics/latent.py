@@ -128,7 +128,7 @@ class LatentCritic(ValueCritic):
     def _load_stats(data_config: Mapping[str, Any]) -> Mapping[str, Any]:
         path = (data_config.get("split", {}) or {}).get("path")
         if not path:
-            raise ValueError("Set data.split.path to the file written by scripts/make_critic_split.py.")
+            raise ValueError("Set data.split.path to the file written by badger critic-split.")
         return json.loads(Path(path).read_text(encoding="utf-8"))["stats"]
 
     @staticmethod

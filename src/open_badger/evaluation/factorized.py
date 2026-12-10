@@ -5,7 +5,7 @@ penalties against the ground truth recomputed for each penalty, the future-laten
 advantage estimates. Does not choose a failure penalty: return error falls mechanically as the
 penalty shrinks, so the choice rests on downstream policy improvement.
 
-    python scripts/evaluate_factorized.py         --config configs/training/critics/latent/factorized.yaml         --checkpoint outputs/checkpoints/<run>/<model>/<dataset>/full_finetune/best --split test"""
+    badger evaluate factorized         --config configs/training/critics/latent/factorized.yaml         --checkpoint outputs/checkpoints/<run>/<model>/<dataset>/full_finetune/best --split test"""
 
 from __future__ import annotations
 
@@ -262,7 +262,7 @@ def scalar_metrics(report: Mapping[str, Any], primary: float) -> dict[str, float
     return {k: v for k, v in metrics.items() if not (any(s in k for s in skip) and "/task/" in k)}
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parser of ``scripts/evaluate_factorized.py``."""
+    """Parser of ``badger evaluate factorized``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True, help="Training config of the factorized critic.")
     parser.add_argument("--data-config", type=Path)

@@ -1,1 +1,1 @@
-"""Job-launch helpers for running scripts/train.py on remote compute."""
+"""Job-launch helpers for running badger train on remote compute."""

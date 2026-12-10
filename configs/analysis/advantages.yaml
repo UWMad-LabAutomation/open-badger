@@ -1,4 +1,4 @@
-# Offline n-step advantage labels for advantage-conditioned VLA post-training (scripts/generate_advantages.py).
+# Offline n-step advantage labels for advantage-conditioned VLA post-training (badger analyze advantages).
 # Scores every anchor chunk of every episode with both critics. Nothing is trained.
 
 output_dir: outputs/advantage_labels

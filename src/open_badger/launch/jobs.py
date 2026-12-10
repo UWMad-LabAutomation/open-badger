@@ -3,8 +3,8 @@
 SageMaker is implemented; CHTC is not. Every command is a dry run that prints what it
 would do and makes no AWS calls unless ``--submit`` is passed.
 
-  python3 scripts/cloud_jobs.py stage-data --dataset-dir datasets/<name> --s3-uri s3://bucket/path
-  python3 scripts/cloud_jobs.py sagemaker --config configs/launch/sagemaker.yaml -- --max-updates 500
+  badger cloud stage-data --dataset-dir datasets/<name> --s3-uri s3://bucket/path
+  badger cloud sagemaker --config configs/launch/sagemaker.yaml -- --max-updates 500
 """
 
 from __future__ import annotations
@@ -209,11 +209,11 @@ def follow_job(
             raise
         print(f"\nAWS credentials expired; job {job_name} is unaffected and keeps running. "
               "Sign in again and reattach:\n  aws login\n"
-              f"  tools/aws/run.sh python3 scripts/cloud_jobs.py follow {job_name}")
+              f"  tools/aws/run.sh badger cloud follow {job_name}")
         return 3
     except KeyboardInterrupt:
         print(f"\nDetached; job {job_name} keeps running (and billing). Reattach with:\n"
-              f"  scripts/cloud_jobs.py follow {job_name}\nStop it with:\n"
+              f"  badger cloud follow {job_name}\nStop it with:\n"
               f"  aws sagemaker stop-training-job --training-job-name {job_name} --region {region}")
         return 130
     status = job["TrainingJobStatus"]
@@ -253,7 +253,7 @@ def build_parser() -> argparse.ArgumentParser:
         "(Ctrl-C detaches; the job keeps running).",
     )
     sagemaker.add_argument(
-        "train_args", nargs="*", help="Extra scripts/train.py arguments, after a literal --."
+        "train_args", nargs="*", help="Extra badger train arguments, after a literal --."
     )
 
     follow = commands.add_parser("follow", help="Stream status and logs of a running job.")

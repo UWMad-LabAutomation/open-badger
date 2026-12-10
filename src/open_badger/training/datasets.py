@@ -173,12 +173,12 @@ def prepare_training_data(
     return model_config, data_config, wrap(train_raw), metadata, validation_sets
 
 def held_out_test_episodes(data_config: Mapping[str, Any]) -> list[int]:
-    """Episodes of ``data.split.path`` (scripts/make_critic_split.py) kept out of training."""
+    """Episodes of ``data.split.path`` (badger critic-split) kept out of training."""
     path = (data_config.get("split") or {}).get("path")
     if not path:
         return []
     if not Path(path).is_file():
-        raise FileNotFoundError(f"{path} not found; create it with scripts/make_critic_split.py.")
+        raise FileNotFoundError(f"{path} not found; create it with badger critic-split.")
     return [int(e) for e in json.loads(Path(path).read_text(encoding="utf-8"))["test_episodes"]]
 
 def latent_options(

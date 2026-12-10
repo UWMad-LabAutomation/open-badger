@@ -102,7 +102,7 @@ def print_parameter_summary(model: torch.nn.Module) -> None:
     )
 
 def build_parser() -> argparse.ArgumentParser:
-    """Parser of every training option of ``scripts/train.py``."""
+    """Parser of every training option of ``badger train``."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--config",
@@ -499,9 +499,9 @@ def run_training(
     for name, value in result.metrics.items():
         print(f"  {name}: {value:.6f}")
 
-def main() -> None:
-    """Entry point of ``scripts/train.py``: a smoke test or a full training run."""
-    args = build_parser().parse_args()
+def main(argv: list[str] | None = None) -> None:
+    """Entry point of ``badger train``: a smoke test or a full training run."""
+    args = build_parser().parse_args(argv)
     model_config, data_config, dataset, metadata, validation_sets = prepare_training_data(args)
     apply_loader_overrides(args, data_config)
     model = build_model(

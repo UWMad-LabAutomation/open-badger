@@ -8,7 +8,7 @@ source:
   root: datasets/molmoact2-droid-put-everything-in-box
   # Optional list of episode indices to train on; null selects every episode.
   episodes: null
-  # JSON written by scripts/prepare_outcomes.py; null uses <root>/meta/episode_outcomes.json.
+  # JSON written by badger prepare-outcomes; null uses <root>/meta/episode_outcomes.json.
   outcomes_path: null
   video_backend: null
   download_videos: true

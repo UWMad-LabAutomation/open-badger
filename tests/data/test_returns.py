@@ -78,7 +78,7 @@ def test_load_episode_outcomes_validates_format(tmp_path):
     (tmp_path / "bad.json").write_text(json.dumps({"episodes": {"0": {"success": "yes"}}}))
     with pytest.raises(ValueError, match="boolean"):
         load_episode_outcomes(tmp_path / "bad.json")
-    with pytest.raises(FileNotFoundError, match="prepare_outcomes"):
+    with pytest.raises(FileNotFoundError, match="prepare-outcomes"):
         load_episode_outcomes(tmp_path / "missing.json")
 
 

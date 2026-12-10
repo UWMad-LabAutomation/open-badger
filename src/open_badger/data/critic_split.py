@@ -6,7 +6,7 @@ episodes. The file is reused by every run and ablation, so it is never overwritt
 ``--force``.
 
 Usage:
-    python scripts/make_critic_split.py --root datasets/robocasa-atomic
+    badger critic-split --root datasets/robocasa-atomic
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ def build_split(root: Path, *, fraction: float, seed: int) -> dict[str, Any]:
     }
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Write ``meta/critic_split.json``; refuses to overwrite it without ``--force``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, required=True)
@@ -97,7 +97,7 @@ def main() -> None:
     parser.add_argument("--fraction", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--force", action="store_true", help="Overwrite an existing split file.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     output = args.output or args.root / "meta" / "critic_split.json"
     if output.exists() and not args.force:
         raise SystemExit(f"{output} exists; every ablation must reuse it. Pass --force to replace it.")

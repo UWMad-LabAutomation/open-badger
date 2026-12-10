@@ -16,6 +16,9 @@ dependencies = [
     "PyYAML>=6.0",
 ]
 
+[project.scripts]
+badger = "open_badger.cli:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8",

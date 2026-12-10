@@ -1,6 +1,6 @@
 # Training
 
-`scripts/train.py` (`open_badger.training.run.main`) trains every model from a job config. `--help` lists the
+`badger train` (`open_badger.training.run.main`) trains every model from a job config. `--help` lists the
 command-line overrides: dataset root, episodes, camera keys, gripper normalization, batch size, workers, update
 limit, logging and resuming.
 
@@ -55,19 +55,19 @@ A LeRobot dataset from Hugging Face or disk. This adds missing state and action 
 modifying the source:
 
 ```bash
-./container.sh run python3 scripts/prepare_dataset.py --backend local --dataset-id local --data-root <dir>
-./container.sh run python3 scripts/prepare_outcomes.py --data-root <dir>    # meta/episode_outcomes.json from results.json
+./container.sh run badger prepare-dataset --backend local --dataset-id local --data-root <dir>
+./container.sh run badger prepare-outcomes --data-root <dir>    # meta/episode_outcomes.json from results.json
 ```
 
 RoboCasa, 17 tasks, from the `pretrain_atomic` release (one `<Task>/lerobot` directory per task, LeRobot v2.1):
 
 ```bash
 # convert to v3.0, merge, write outcomes (CPU; output is root-owned when written from docker)
-./container.sh run python3 scripts/convert_robocasa.py --source datasets/robocasa/pretrain_atomic --output datasets/robocasa-atomic-17
+./container.sh run badger convert-robocasa --source datasets/robocasa/pretrain_atomic --output datasets/robocasa-atomic-17
 # fixed test split and train-only q01/q99 (refuses to overwrite without --force)
-./container.sh run python3 scripts/make_critic_split.py --root datasets/robocasa-atomic-17
+./container.sh run badger critic-split --root datasets/robocasa-atomic-17
 # latent cache (GPU, about 255 GB at 256 px)
-./container.sh run python3 scripts/encode_latents.py --config configs/training/critics/latent/q_critic.yaml
+./container.sh run badger encode-latents --config configs/training/critics/latent/q_critic.yaml
 ```
 
 About the data:
@@ -95,7 +95,7 @@ frames.
 docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --entrypoint python \
   -v $PWD:/workspace/open-badger -w /workspace/open-badger \
   -e HF_HOME=/workspace/open-badger/.cache/huggingface -e WANDB_API_KEY \
-  open-badger:dev scripts/train.py --config configs/training/critics/latent/factorized.yaml \
+  open-badger:dev -m open_badger train --config configs/training/critics/latent/factorized.yaml \
   --checkpoint-dir outputs/checkpoints/my-run --wandb --wandb-run-name my-run
 ```
 
@@ -105,7 +105,7 @@ docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --
   workers need `--shm-size` of at least 4g.
 - Smoke tests: `--vla-smoke-test` runs a one-batch forward and loss. `--vla-inference-smoke-test` runs a one-batch
   action prediction.
-- `scripts/audit_model.py` (same arguments) prints trainable parameters, precision, optimizer groups and model
+- `badger audit` (same arguments) prints trainable parameters, precision, optimizer groups and model
   inputs before a run, without a forward pass.
 
 ### Updates, checkpoints and resuming
@@ -170,7 +170,7 @@ Validation metrics are filed so that the headline losses stand alone:
 | `grad_qp_*`, `grad_norm_*`, `grad_cos_*`, `grad_ratio_*` | Gradient diagnostics between objectives, global and per block |
 
 Pooled validation metrics are batch-size-weighted means of per-batch values. AUROC, per-stage and per-task
-discrimination therefore come only from the evaluation scripts.
+discrimination therefore come only from the evaluation commands.
 
 ### Per-frame supervision
 
@@ -180,13 +180,13 @@ the item's absolute `index`. The index is stable under episode selection, shuffl
 
 ## Evaluation
 
-The evaluation scripts run on the GPU, against a checkpoint directory, on `--split valid` or `--split test`
+The evaluation commands run on the GPU, against a checkpoint directory, on `--split valid` or `--split test`
 (`open_badger.evaluation`):
 
 ```bash
-scripts/evaluate_value.py --config <job.yaml> --checkpoint <dir>/best --split valid
-scripts/evaluate_factorized.py --config <job.yaml> --checkpoint <dir>/best --split test --wandb
-scripts/evaluate_sensitivity.py --config <job.yaml> --checkpoint <dir>/best --split test --wandb
+badger evaluate value --config <job.yaml> --checkpoint <dir>/best --split valid
+badger evaluate factorized --config <job.yaml> --checkpoint <dir>/best --split test --wandb
+badger evaluate sensitivity --config <job.yaml> --checkpoint <dir>/best --split test --wandb
 ```
 
 - **`value`.** Unweighted scores per task, timestep, source, outcome and divergence phase, plus the gap between
@@ -201,8 +201,8 @@ scripts/evaluate_sensitivity.py --config <job.yaml> --checkpoint <dir>/best --sp
 
 ## Sweeps
 
-`scripts/run_sweep.py` (`training/sweep_runner.py`) runs the experiments of `configs/sweeps/critic_scaling.yaml` one
-after another, each in its own `scripts/train.py` process. All of them use:
+`badger sweep` (`training/sweep_runner.py`) runs the experiments of `configs/sweeps/critic_scaling.yaml` one
+after another, each in its own `badger train` process. All of them use:
 
 - the Q critic at failure penalty 1050, support [-2100, 0] in 201 bins;
 - batch 64 x 2, learning rate 3e-4, prediction weight 10, five epochs;
@@ -235,14 +235,14 @@ logged and the sweep goes on; the exit code is 1 at the end.
 
 ## Cloud jobs
 
-`scripts/cloud_jobs.py` (`launch/jobs.py`) is a dry run unless you pass `--submit`, which costs money.
+`badger cloud` (`launch/jobs.py`) is a dry run unless you pass `--submit`, which costs money.
 
 1. Push the image: `AWS_REGION=... ECR_REPO=open-badger tools/aws/bootstrap.sh ecr-push`.
 2. Fill in `configs/launch/sagemaker.yaml`: region, role, image URI and bucket. The default instance is
    `ml.g6e.xlarge` (one 48 GB L40S) with managed spot training.
-3. Stage the dataset: `scripts/cloud_jobs.py stage-data --dataset-dir datasets/<name> --s3-uri s3://<bucket>/<prefix> --submit`.
-4. Preview with `scripts/cloud_jobs.py sagemaker -- --max-updates 500`, then add `--submit`. Follow the job with
-   `scripts/cloud_jobs.py follow <job>`.
+3. Stage the dataset: `badger cloud stage-data --dataset-dir datasets/<name> --s3-uri s3://<bucket>/<prefix> --submit`.
+4. Preview with `badger cloud sagemaker -- --max-updates 500`, then add `--submit`. Follow the job with
+   `badger cloud follow <job>`.
 
 Notes:
 

@@ -7,7 +7,7 @@ dataset at ``--output``, and ``meta/episode_outcomes.json`` is written for the v
 The outcomes file records, per episode, ``success``, the ``first_success_frame`` (rollouts keep
 running after the task succeeds, so labels must end there), and the episode's source and policy.
 
-  ./container.sh run python3 scripts/convert_robocasa.py \
+  ./container.sh run badger convert-robocasa \
       --source datasets/robocasa/pretrain_atomic --output datasets/robocasa-atomic
 """
 

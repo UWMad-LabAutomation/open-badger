@@ -78,7 +78,7 @@ def ensure_quantile_stats(
     return tuple(missing)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Open a dataset from Hugging Face or disk and ensure its quantile statistics."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -103,7 +103,7 @@ def main() -> None:
         "quantiles are per-episode averages and can be badly off; the original stats.json is "
         "kept once as stats.json.orig.",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.backend == "local" and args.data_root is None:
         parser.error("--data-root is required with --backend local.")

@@ -1,4 +1,4 @@
-# Data settings for the value critic on the merged RoboCasa atomic tasks (scripts/convert_robocasa.py):
+# Data settings for the value critic on the merged RoboCasa atomic tasks (badger convert-robocasa):
 # native LeRobotDataset frames labeled with per-frame returns from the episode outcomes file.
 
 source:

@@ -3,7 +3,7 @@
 A sweep config (``configs/sweeps/*.yaml``) names a base training job, the settings every experiment
 shares, and the experiments of each sweep. Planning reads only the episode outcomes file and the
 composed job config; it never touches the latent cache or a GPU. Each experiment resolves to a
-generated job YAML that the ordinary ``scripts/train.py`` runs, so subsets are expressed as
+generated job YAML that the ordinary ``badger train`` runs, so subsets are expressed as
 ``data.overrides`` episode lists and nothing is copied.
 
 Subsets are deterministic and nested. Episodes of a stratum are ranked by a hash of
@@ -274,7 +274,7 @@ class _Context:
         experiment_data: Mapping[str, Any],
         derived: Mapping[str, Any] | None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """The model and data configs ``scripts/train.py`` would resolve for these overrides."""
+        """The model and data configs ``badger train`` would resolve for these overrides."""
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "job.yaml"
             dump_yaml(path, self.job(experiment_model, experiment_data, derived))

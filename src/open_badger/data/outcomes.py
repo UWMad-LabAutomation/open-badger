@@ -13,7 +13,7 @@ from pathlib import Path
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Write ``meta/episode_outcomes.json`` from a simulator results file."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, required=True, help="LeRobot dataset root.")
@@ -23,7 +23,7 @@ def main() -> None:
         help="Results JSON; defaults to <data-root>/results.json.",
     )
     parser.add_argument("--task", help="Task key in the results file when it has several.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     info = json.loads((args.data_root / "meta" / "info.json").read_text(encoding="utf-8"))
     results_path = args.results or args.data_root / "results.json"

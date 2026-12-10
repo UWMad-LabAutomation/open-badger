@@ -198,7 +198,7 @@ class RECAPCritic(ValueCritic):
             ):
                 raise ValueError(
                     f"The critic needs q01/q99 statistics for {key!r}; run "
-                    "scripts/prepare_dataset.py to compute them."
+                    "badger prepare-dataset to compute them."
                 )
             low = torch.as_tensor(feature_stats["q01"], dtype=torch.float32).reshape(-1)
             high = torch.as_tensor(feature_stats["q99"], dtype=torch.float32).reshape(-1)

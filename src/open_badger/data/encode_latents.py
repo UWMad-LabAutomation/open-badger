@@ -6,8 +6,8 @@ encoded once. Each camera's clip is ``observation_history_steps`` frames spaced
 its first frame. Episodes already in the cache are skipped, so an interrupted run resumes.
 
 Usage:
-    python scripts/encode_latents.py --config configs/training/critics/latent/q_critic.yaml
-    python scripts/encode_latents.py --config ... --image-size 256 --output /tmp/c256 --episodes 0 1 2
+    badger encode-latents --config configs/training/critics/latent/q_critic.yaml
+    badger encode-latents --config ... --image-size 256 --output /tmp/c256 --episodes 0 1 2
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from open_badger.data import (
 from open_badger.models.vjepa import encode_clips, load_vjepa2_1_encoder
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Encode every clip of the job's dataset into the latent cache, skipping episodes already written."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True, help="Training YAML of the latent critic.")
@@ -45,7 +45,7 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=8, help="Clip end frames per batch.")
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--device", default="cuda:0")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     model_config, data_config = load_training_config(args.config, data_config_path=args.data_config)
     input_config = model_config.get("input", {}) or {}

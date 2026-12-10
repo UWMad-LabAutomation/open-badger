@@ -130,7 +130,7 @@ def load_episode_outcomes(path: str | Path) -> dict[int, bool]:
     except FileNotFoundError as exc:
         raise FileNotFoundError(
             f"Episode outcomes file not found: {outcomes_path}. Create it with "
-            "scripts/prepare_outcomes.py."
+            "badger prepare-outcomes."
         ) from exc
     episodes = document.get("episodes") if isinstance(document, Mapping) else None
     if not isinstance(episodes, Mapping):

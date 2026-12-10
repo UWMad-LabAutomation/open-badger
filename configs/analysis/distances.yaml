@@ -1,4 +1,4 @@
-# Exhaustive pairwise V-JEPA latent distance analysis (scripts/analyze_distances.py).
+# Exhaustive pairwise V-JEPA latent distance analysis (badger analyze distances).
 # Distances are exact mean absolute differences over the full cached latent (3 cameras x 512 tokens
 # x 768 channels, no pooling, projection or normalization) between episodes of one task at the same
 # absolute frame, using training-pool episodes only. Distances are saved per (task, frame) and shared

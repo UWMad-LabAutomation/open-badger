@@ -390,7 +390,7 @@ def log_wandb(setup, summaries, macro, timesteps, plot_paths, comparison_paths) 
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Parser of ``scripts/analyze_distances.py``."""
+    """Parser of ``badger analyze distances``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/analysis/distances.yaml")
     parser.add_argument("--stage", choices=("benchmark", "distances", "metrics", "all"), default="all")

@@ -1,4 +1,4 @@
-# Critic scaling experiments, run back to back by scripts/run_sweep.py.
+# Critic scaling experiments, run back to back by badger sweep.
 # Sweep A varies the amount of training data over all 17 tasks. Sweep B varies the number of
 # tasks at a fixed number of training episodes and always evaluates on the same three core tasks.
 # Every experiment trains the original latent Q critic from the same initialisation seed.

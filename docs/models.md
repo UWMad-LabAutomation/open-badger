@@ -92,7 +92,7 @@ The V-JEPA variant is `image` in `configs/models/critics/vjepa2.1-vitb.yaml` (ab
 ## Latent critics
 
 These read cached frozen V-JEPA 2.1 ViT-B latents. They never encode pixels during training; only
-`scripts/encode_latents.py` runs the encoder. The encoder is not aligned to the critic objective. Only the
+`badger encode-latents` runs the encoder. The encoder is not aligned to the critic objective. Only the
 transformer trains.
 
 **`latent_critic`** (`LatentCritic`) takes, per sample, 3 cameras by 4 history frames (spaced 0.2 s) of unpooled

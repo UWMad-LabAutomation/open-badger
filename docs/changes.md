@@ -74,27 +74,32 @@ they load again (see [Migrating old job files](#migrating-old-job-files)).
 Analysis output folders keep their names (`outputs/latent_analysis`, `outputs/all_episode_divergence`,
 `outputs/advantage_labels`), so existing results are still found and resumed.
 
-## Scripts
+## Command line
 
-Every script is now a thin entry point calling a library `main()`. Run them as before, with `python scripts/<name>.py`.
+`scripts/` is gone. Every workflow is a subcommand of one CLI, `open_badger/cli.py`: `badger <command>`
+(installed by `pip install -e .`; rebuild the image with `./container.sh build` to get it there) or
+`python -m open_badger <command>`, which works without reinstalling. `badger --help` lists the commands.
 
 | Before | Now | Library |
 |---|---|---|
-| `train.py` | `train.py` | `open_badger.training.run` |
-| `audit_model.py` | `audit_model.py` | `open_badger.training.audit` |
-| `run_sweep.py` | `run_sweep.py` | `open_badger.training.sweep_runner` |
-| `cloud_jobs.py` | `cloud_jobs.py` | `open_badger.launch.jobs` |
-| `prepare_dataset.py` | `prepare_dataset.py` | `open_badger.data.preparation` |
-| `prepare_outcomes.py` | `prepare_outcomes.py` | `open_badger.data.outcomes` |
-| `convert_robocasa.py` | `convert_robocasa.py` | `open_badger.data.robocasa` |
-| `prepare_critic_split.py` | `make_critic_split.py` | `open_badger.data.critic_split` |
-| `cache_vjepa_latents.py` | `encode_latents.py` | `open_badger.data.encode_latents` |
-| `evaluate_value_critic.py` | `evaluate_value.py` | `open_badger.evaluation.value` |
-| `evaluate_factorized_critic.py` | `evaluate_factorized.py` | `open_badger.evaluation.factorized` |
-| `evaluate_action_sensitivity.py` | `evaluate_sensitivity.py` | `open_badger.evaluation.sensitivity` |
-| `analyze_latent_distances.py` | `analyze_distances.py` | `open_badger.analysis.distances.run` |
-| `analyze_all_episode_divergence.py` | `analyze_divergence.py` | `open_badger.analysis.divergence.run` |
-| `generate_advantage_labels.py` | `generate_advantages.py` | `open_badger.analysis.advantages.run` |
+| `scripts/train.py` | `badger train` | `open_badger.training.run` |
+| `scripts/audit_model.py` | `badger audit` | `open_badger.training.audit` |
+| `scripts/run_sweep.py` | `badger sweep` | `open_badger.training.sweep_runner` |
+| `scripts/cloud_jobs.py` | `badger cloud` | `open_badger.launch.jobs` |
+| `scripts/prepare_dataset.py` | `badger prepare-dataset` | `open_badger.data.preparation` |
+| `scripts/prepare_outcomes.py` | `badger prepare-outcomes` | `open_badger.data.outcomes` |
+| `scripts/convert_robocasa.py` | `badger convert-robocasa` | `open_badger.data.robocasa` |
+| `scripts/prepare_critic_split.py` | `badger critic-split` | `open_badger.data.critic_split` |
+| `scripts/cache_vjepa_latents.py` | `badger encode-latents` | `open_badger.data.encode_latents` |
+| `scripts/evaluate_value_critic.py` | `badger evaluate value` | `open_badger.evaluation.value` |
+| `scripts/evaluate_factorized_critic.py` | `badger evaluate factorized` | `open_badger.evaluation.factorized` |
+| `scripts/evaluate_action_sensitivity.py` | `badger evaluate sensitivity` | `open_badger.evaluation.sensitivity` |
+| `scripts/analyze_latent_distances.py` | `badger analyze distances` | `open_badger.analysis.distances.run` |
+| `scripts/analyze_all_episode_divergence.py` | `badger analyze divergence` | `open_badger.analysis.divergence.run` |
+| `scripts/generate_advantage_labels.py` | `badger analyze advantages` | `open_badger.analysis.advantages.run` |
+
+The sweep runner starts each run as `python -m open_badger train`, and the SageMaker package ships only
+`src/` and `configs/`; its entry point runs `python3 -m open_badger train`.
 
 ## Modules
 

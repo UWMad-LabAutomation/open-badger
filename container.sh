@@ -6,7 +6,7 @@
 # Usage:
 #   ./container.sh build
 #   ./container.sh run
-#   ./container.sh run python3 scripts/train.py
+#   ./container.sh run badger train
 
 set -euo pipefail
 
@@ -31,7 +31,7 @@ shift
 case "$command" in
     build)
         # Build the image from the repository root so Docker can access the
-        # package metadata, source tree, configs, and scripts.
+        # package metadata, source tree and configs.
         build_args=(
             --file "$ROOT_DIR/tools/docker/Dockerfile"
             --tag "$IMAGE_NAME"

@@ -88,7 +88,7 @@ this critic. It is the A_100 recipe with the changes listed under "Differences f
 docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --entrypoint python \
   -v $PWD:/workspace/open-badger -w /workspace/open-badger \
   -e HF_HOME=/workspace/open-badger/.cache/huggingface -e WANDB_API_KEY \
-  open-badger:dev scripts/train.py \
+  open-badger:dev -m open_badger train \
   --config configs/training/critics/latent/state_value.yaml --all-sources \
   --checkpoint-dir outputs/checkpoints/state-value-uniform \
   --wandb --wandb-run-name state-value-uniform

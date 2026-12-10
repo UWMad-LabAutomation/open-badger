@@ -2,8 +2,8 @@
 # Run a command in the project container with fresh, short-lived AWS credentials that exist
 # only for that one run (nothing is left behind in your shell to expire later).
 #
-#   tools/aws/run.sh python3 scripts/cloud_jobs.py follow <job-name>
-#   tools/aws/run.sh python3 scripts/cloud_jobs.py sagemaker --submit --follow -- --max-updates 50
+#   tools/aws/run.sh badger cloud follow <job-name>
+#   tools/aws/run.sh badger cloud sagemaker --submit --follow -- --max-updates 50
 #
 # Needs a current `aws login` (or other CLI credentials) on the host.
 

@@ -3,7 +3,7 @@
 #           mean-pooled patch tokens per camera, concatenated, plus a linear value head.
 #           See open_badger/models/vjepa.py for how the code and weights are fetched.
 #   latent: latent critics (latent_critic, factorized_latent_critic) over cached, unpooled clip latents
-#           (scripts/encode_latents.py) with an auxiliary future-latent decoder.
+#           (badger encode-latents) with an auxiliary future-latent decoder.
 
 model:
   checkpoint:

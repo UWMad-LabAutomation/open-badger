@@ -1,5 +1,5 @@
 # Factorized V-JEPA critic on RoboCasa: a duration head and a failure head, Q reconstructed at
-# evaluation (cache latents first with scripts/encode_latents.py). The shared transformer, cache
+# evaluation (cache latents first with badger encode-latents). The shared transformer, cache
 # and splits are the latent Q critic's. Batch 64 with two accumulation steps is a global batch
 # of 128; try 128 with accumulation 1 if memory allows.
 
