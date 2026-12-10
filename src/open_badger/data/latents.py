@@ -188,6 +188,11 @@ class LatentWindowDataset(ReturnLabeledDataset):
     def __len__(self) -> int:
         return len(self._anchors)
 
+    def anchor_table(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """``(task ids, anchor frames)`` of every anchor, in dataset order."""
+        tasks = [self._episodes[episode][3] for episode, _ in self._anchors]
+        return torch.tensor(tasks, dtype=torch.long), torch.tensor([t for _, t in self._anchors], dtype=torch.long)
+
     def action_chunk(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, int, int]:
         """``(actions, is_pad, task_id, episode)`` of an anchor, without reading any latents."""
         episode, t = self._anchors[idx]

@@ -122,6 +122,21 @@ def test_validation_groups_by_task_and_outcome():
     assert groups == {"B/success": [0], "A/success": [2], "A/failure": [1]}
 
 
+def test_validation_groups_by_task_source_and_outcome():
+    groups = _split_validation(
+        {"validation": {"episodes": [0, 1, 2], "group_by": "task_source"}}, [0, 1, 2, 3], OUTCOMES, RECORDS
+    )
+    assert groups == {"B/human/success": [0], "A/rollout/success": [2], "A/rollout/failure": [1]}
+    unknown = {**RECORDS, 1: {**RECORDS[1], "source": None}}
+    with pytest.raises(ValueError, match="no known source"):
+        _split_validation({"validation": {"episodes": [0, 1, 2], "group_by": "task_source"}}, [0, 1, 2, 3], OUTCOMES, unknown)
+
+
+def test_anchor_table_lists_task_and_frame_of_every_anchor(windows):
+    tasks, frames = windows().anchor_table()
+    assert frames.tolist() == [0, 2, 0, 2, 4, 6, 0, 2] and tasks.tolist() == [1, 1, 0, 0, 0, 0, 0, 0]
+
+
 def test_test_split_is_stratified_and_excluded(tmp_path):
     records = {
         e: {"success": e % 2 == 0, "task": "T", "source": "rollout", "split": "train"} for e in range(20)

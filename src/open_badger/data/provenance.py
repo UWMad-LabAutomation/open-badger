@@ -43,3 +43,14 @@ def excluded_episodes(
             f"(first: {unknown[:10]}); data.source_filter refuses to guess their provenance."
         )
     return excluded
+
+
+def episode_sources(records: Mapping[int, Mapping[str, Any]], episodes: Iterable[int]) -> dict[int, str]:
+    """The ``source`` (``human`` or ``rollout``) of every episode; an unknown or missing source raises."""
+    sources: dict[int, str] = {}
+    for episode in sorted(set(int(e) for e in episodes)):
+        source = (records.get(episode) or {}).get("source")
+        if source not in KNOWN_SOURCES:
+            raise ValueError(f"Episode {episode} has no known source ({source!r}); refusing to guess.")
+        sources[episode] = source
+    return sources
