@@ -20,6 +20,7 @@ from time import perf_counter
 import torch
 from torch.utils.data import DataLoader, Subset
 
+from open_badger.config import load_training_config
 from open_badger.data import (
     OUTCOMES_RELATIVE_PATH,
     LatentCache,
@@ -31,7 +32,6 @@ from open_badger.data import (
     selected_episode_lengths,
 )
 from open_badger.models.vjepa import encode_clips, load_vjepa2_1_encoder
-from open_badger.training.training import load_training_config
 
 
 def main() -> None:

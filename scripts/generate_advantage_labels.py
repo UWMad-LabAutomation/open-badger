@@ -59,7 +59,7 @@ def read_config(path: Path) -> dict[str, Any]:
 
 def job_settings(config: Mapping[str, Any]) -> dict[str, Any]:
     """Records, test episodes, task order, anchors, onsets and rewards of the configured job."""
-    from open_badger.training.training import load_training_config
+    from open_badger.config import load_training_config
 
     model_config, data_config = load_training_config(config["job"])
     root = Path(data_config["source"]["root"])
@@ -150,13 +150,14 @@ def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, wo
     from torch.utils.data import ConcatDataset, DataLoader
 
     from open_badger.data import classes_to_returns, episode_sources
+    from open_badger.training.datasets import prepare_training_data
+    from open_badger.training.run import build_parser
     from scripts.evaluate_factorized_critic import load_critic
     from scripts.evaluate_value_critic import loader_options
-    from scripts.train import _build_parser, _prepare_training_data
 
-    args = _build_parser().parse_args(["--config", str(config["job"]), "--all-sources"])
-    _, data_config, train_set, metadata, valid = _prepare_training_data(args, held_out="valid")
-    _, _, _, _, test = _prepare_training_data(args, held_out="test")
+    args = build_parser().parse_args(["--config", str(config["job"]), "--all-sources"])
+    _, data_config, train_set, metadata, valid = prepare_training_data(args, held_out="valid")
+    _, _, _, _, test = prepare_training_data(args, held_out="test")
     datasets = {"train": [train_set], "valid": list(valid.values()), "test": list(test.values())}
     records = load_episode_records(data_config["source"].get("outcomes_path") or Path(data_config["source"]["root"]) / OUTCOMES_RELATIVE_PATH)
     loader = loader_options(data_config, batch_size, workers)

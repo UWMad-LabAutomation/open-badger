@@ -11,7 +11,7 @@ from open_badger.data import (
     build_delta_timestamps,
     open_lerobot_dataset,
 )
-from open_badger.training.training import build_training_dataloader
+from open_badger.training.loop import build_training_dataloader
 
 REAL_DATASET_ROOT = (
     Path(__file__).resolve().parents[2] / "datasets/community_dataset_v3/00ri/so100_test"

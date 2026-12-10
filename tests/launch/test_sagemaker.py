@@ -263,11 +263,11 @@ def test_generated_train_command_is_accepted_by_train_py_and_is_valid_bash():
     import subprocess
 
     from open_badger.launch.sagemaker import build_train_args
-    from scripts.train import _build_parser
+    from open_badger.training.run import build_parser
 
     args = build_train_args(make_config(), JOB, ["--batch-size", "8"])
 
-    parsed = _build_parser().parse_args(args)
+    parsed = build_parser().parse_args(args)
     assert parsed.resume_from == "auto" and parsed.wandb is True and parsed.wandb_run_id == JOB
     assert str(parsed.data_root) == "/opt/ml/input/data/dataset" and parsed.batch_size == 8
     spec = build_training_job_request(

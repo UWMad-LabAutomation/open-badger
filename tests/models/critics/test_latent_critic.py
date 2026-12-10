@@ -19,12 +19,8 @@ from open_badger.training.critic_evaluation import (
     monte_carlo_advantage,
     n_step_advantage,
 )
-from open_badger.training.training import (
-    build_optimizer,
-    evaluate,
-    load_training_config,
-    train,
-)
+from open_badger.training.loop import build_optimizer, evaluate, train
+from open_badger.config import load_training_config
 from scripts import evaluate_action_sensitivity as action_script
 from scripts import evaluate_factorized_critic as eval_script
 

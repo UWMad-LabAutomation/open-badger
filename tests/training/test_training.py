@@ -7,19 +7,10 @@ from torch.utils.data import DataLoader, Dataset
 
 from open_badger.data import open_lerobot_dataset
 from open_badger.training.checkpointing import TrainingCheckpointManager
-from open_badger.training.training import (
-    build_optimizer,
-    build_training_dataloader,
-    evaluate,
-    load_training_config,
-    seed_training,
-    train,
-)
-from scripts.train import (
-    _apply_gradient_checkpointing_override,
-    _build_parser,
-    _file_validation_metrics,
-)
+from open_badger.training.datasets import apply_gradient_checkpointing_override
+from open_badger.training.loop import build_optimizer, build_training_dataloader, evaluate, seed_training, train
+from open_badger.config import load_training_config
+from open_badger.training.run import build_parser, file_validation_metrics
 
 
 class ToyModel(torch.nn.Module):
@@ -447,14 +438,14 @@ def test_validation_metrics_are_filed_so_the_headline_losses_stand_alone():
         "val/expected_return_mae": 6.0, "val/loss_pred_weighted": 7.0,
         "val/OpenDrawer/success/loss_q": 8.0,
     }
-    assert _file_validation_metrics(metrics) == {
+    assert file_validation_metrics(metrics) == {
         "train/loss": 1.0,
         "val_metrics/loss": 2.0, "val/loss_total": 3.0, "val/loss_q": 4.0, "val/loss_pred": 5.0,
         "val_metrics/expected_return_mae": 6.0, "val_metrics/loss_pred_weighted": 7.0,
         "val_groups/OpenDrawer/success/loss_q": 8.0,
     }
     plain = {"val/loss": 2.0, "val/accuracy": 0.5, "val/success/loss": 1.0}
-    assert _file_validation_metrics(plain) == plain
+    assert file_validation_metrics(plain) == plain
 
 
 def test_gradient_checkpointing_cli_override_targets_selected_strategy():
@@ -463,14 +454,14 @@ def test_gradient_checkpointing_cli_override_targets_selected_strategy():
         strategy="lora",
     )
 
-    _apply_gradient_checkpointing_override(model_config, True)
+    apply_gradient_checkpointing_override(model_config, True)
 
     assert model_config["finetuning"]["strategies"]["lora"]["gradient_checkpointing"] is True
     assert model_config["finetuning"]["strategies"]["full_finetune"]["gradient_checkpointing"] is True
 
 
 def test_gradient_checkpointing_cli_flag_supports_on_and_off():
-    parser = _build_parser()
+    parser = build_parser()
 
     assert parser.parse_args(["--gradient-checkpointing"]).gradient_checkpointing is True
     assert parser.parse_args(["--no-gradient-checkpointing"]).gradient_checkpointing is False
@@ -601,11 +592,11 @@ def test_train_requires_a_validation_interval():
 def test_max_updates_resolution_prefers_steps_then_epochs_then_config():
     from types import SimpleNamespace
 
-    from scripts.train import _resolve_max_updates
+    from open_badger.training.run import resolve_max_updates
 
     def resolve(max_steps=None, epochs=None, config=None, batches=1135, accumulation=1):
         args = SimpleNamespace(max_steps=max_steps, epochs=epochs)
-        return _resolve_max_updates(
+        return resolve_max_updates(
             args, config or {}, batches_per_epoch=batches, gradient_accumulation_steps=accumulation
         )
 
@@ -624,7 +615,7 @@ def test_max_updates_resolution_prefers_steps_then_epochs_then_config():
 
 
 def test_gpu_memory_metric_is_empty_without_cuda_and_reports_gb_with_it(monkeypatch):
-    from open_badger.training import training
+    from open_badger.training import loop as training
 
     assert training._gpu_memory_metrics(None) == {}
     assert training._gpu_memory_metrics(torch.device("cpu")) == {}
@@ -636,7 +627,7 @@ def test_gpu_memory_metric_is_empty_without_cuda_and_reports_gb_with_it(monkeypa
 
 
 def test_cosine_schedule_warms_up_decays_and_floors():
-    from open_badger.training.training import build_lr_schedule
+    from open_badger.training.loop import build_lr_schedule
 
     factor = build_lr_schedule(
         {"type": "cosine", "warmup_steps": 100, "decay_steps": None, "decay_learning_rate": 1e-6},
@@ -651,7 +642,7 @@ def test_cosine_schedule_warms_up_decays_and_floors():
 
 
 def test_schedule_is_opt_in_and_validates_its_settings():
-    from open_badger.training.training import build_lr_schedule
+    from open_badger.training.loop import build_lr_schedule
 
     assert build_lr_schedule({"warmup_steps": 200}, max_steps=10, peak_lr=1e-4) is None
     assert build_lr_schedule({"type": "constant"}, max_steps=10, peak_lr=1e-4) is None

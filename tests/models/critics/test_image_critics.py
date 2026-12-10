@@ -11,6 +11,7 @@ import pytest
 import torch
 from torch import nn
 
+from open_badger.config import load_training_config
 from open_badger.models import (
     DINOv2ImageCritic,
     ImageCritic,
@@ -19,7 +20,6 @@ from open_badger.models import (
     VJEPAImageCritic,
     vjepa,
 )
-from open_badger.training.training import load_training_config
 
 REPO = Path(__file__).resolve().parents[3]
 NUM_BINS = 11
@@ -318,7 +318,7 @@ def test_training_configs_compose_for_both_strategies(job, name, strategy):
 
 
 def test_training_loop_validation_and_schedule_work_with_an_encoder_critic():
-    from open_badger.training.training import (
+    from open_badger.training.loop import (
         build_lr_schedule,
         build_optimizer,
         evaluate,
@@ -366,7 +366,7 @@ def test_training_loop_validation_and_schedule_work_with_an_encoder_critic():
 
 def test_parameter_audit_reports_a_frozen_encoder_without_problems():
     from open_badger.training.audit import summarize_optimizer, summarize_parameters
-    from open_badger.training.training import build_optimizer
+    from open_badger.training.loop import build_optimizer
 
     for strategy, encoder_trains in (("head_only", False), ("full_finetune", True)):
         settings = config(strategy)

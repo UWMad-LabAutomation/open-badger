@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import math
 import re
 import shutil
 import tempfile
@@ -16,6 +18,11 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import nn
 from torch.optim import Optimizer
+
+from open_badger.data import (
+    DatasetMetadata,
+)
+from open_badger.training.datasets import selected_episodes
 
 _CHECKPOINT_NAME = re.compile(r"checkpoint-\d{8}(?:-[0-9a-f]{8})?$")
 
@@ -261,3 +268,157 @@ class TrainingCheckpointManager:
         )
         for old_checkpoint in checkpoints[self.keep_last_n :]:
             shutil.rmtree(old_checkpoint)
+
+
+def resolve_resume(
+    resume_from: str | None,
+    checkpoint_manager: TrainingCheckpointManager,
+) -> str | None:
+    """Turn 'auto' into 'latest' when a checkpoint exists, else None (fresh start)."""
+    if resume_from != "auto":
+        return resume_from
+    return "latest" if (checkpoint_manager.directory / "latest.json").is_file() else None
+
+def prepare_checkpointing(
+    args: argparse.Namespace,
+    model_config: Mapping[str, Any],
+    data_config: Mapping[str, Any],
+    metadata: DatasetMetadata,
+    model: torch.nn.Module,
+    optimizer: torch.optim.Optimizer,
+    *,
+    max_updates: int,
+    num_samples: int,
+    value_identity: Mapping[str, Any] | None = None,
+) -> tuple[TrainingCheckpointManager, int, int]:
+    model_training = model_config.get("training", {}) or {}
+    checkpointing_config = dict(model_training.get("checkpointing", {}) or {})
+    save_every_steps = int(checkpointing_config.get("save_every_steps", 1000))
+    keep_last_n = int(checkpointing_config.get("keep_last_n", 3))
+    if save_every_steps < 1:
+        raise ValueError("training.checkpointing.save_every_steps must be positive.")
+    if keep_last_n < 1:
+        raise ValueError("training.checkpointing.keep_last_n must be positive.")
+
+    repository_root = Path(__file__).resolve().parents[3]
+    model_section = model_config.get("model", {}) or {}
+    model_name = str(model_section.get("name", "model"))
+    checkpoint_root = Path(
+        args.checkpoint_dir
+        or checkpointing_config.get("directory")
+        or "outputs/checkpoints"
+    ).expanduser()
+    if not checkpoint_root.is_absolute():
+        checkpoint_root = repository_root / checkpoint_root
+
+    finetuning = model_config.get("finetuning", {}) or {}
+    strategy_method = str(finetuning.get("selected_strategy", "lora"))
+    action_expert_only = bool(finetuning.get("action_expert_only", False))
+    strategy_name = (
+        f"{strategy_method}-action-expert-only" if action_expert_only else strategy_method
+    )
+    model_checkpoint_config = model_section.get("checkpoint", {}) or {}
+    action_feature = metadata.action_feature
+    inferred_action_dim = (
+        action_feature.shape[-1] if action_feature is not None and action_feature.shape else 0
+    )
+    checkpoint_action_dim = int(
+        data_config.get("features", {}).get("action_dim") or inferred_action_dim
+    )
+    action_horizon = int(data_config.get("sampling", {}).get("action_horizon", 1))
+    if action_horizon > 0 and checkpoint_action_dim < 1:
+        raise ValueError("Cannot create a training checkpoint without a known action dimension.")
+
+    checkpoint_directory = (
+        checkpoint_root
+        / re.sub(r"[^A-Za-z0-9._-]+", "_", model_name)
+        / re.sub(r"[^A-Za-z0-9._-]+", "_", metadata.dataset_id)
+        / re.sub(r"[^A-Za-z0-9._-]+", "_", strategy_name)
+    )
+    checkpoint_manager = TrainingCheckpointManager(
+        checkpoint_directory,
+        keep_last_n=keep_last_n,
+        identity={
+            "model": model_name,
+            "strategy": strategy_name,
+            "dataset_id": metadata.dataset_id,
+            "revision": metadata.revision,
+            "base_model": str(model_checkpoint_config.get("repo_id", "")),
+            "base_revision": str(model_checkpoint_config.get("revision") or ""),
+            "action_horizon": int(data_config.get("sampling", {}).get("action_horizon", 1)),
+            "action_dim": checkpoint_action_dim,
+            "image_keys": list(data_config.get("features", {}).get("image_keys", ())),
+            # Resume reconstructs the shuffled sample order from these values,
+            # so any change would silently replay or skip data.
+            "episodes": selected_episodes(data_config),
+            "num_samples": num_samples,
+            # Return labels depend on the resolved reward/bin settings.
+            "value": None if value_identity is None else dict(value_identity),
+            # State/action inputs change what the critic scores, so a resume must match.
+            "input": dict(model_config.get("input", {}) or {}) or None,
+            "latents": data_config.get("latents"),
+            "split": data_config.get("split"),
+            "batch_size": int(data_config.get("loader", {}).get("batch_size", 1)),
+            "shuffle": bool(data_config.get("loader", {}).get("shuffle", True)),
+            "drop_last": bool(data_config.get("loader", {}).get("drop_last", False)),
+            "gradient_accumulation_steps": int(
+                model_training.get("gradient_accumulation_steps", 1)
+            ),
+            "seed": model_training.get("seed"),
+            "sampling": dict(data_config.get("sampling", {}) or {}),
+            "finetuning": finetuning,
+            **supervision_identity(model),
+        },
+    )
+    resume_from = (
+        args.resume_from
+        if args.resume_from is not None
+        else checkpointing_config.get("resume_from")
+    )
+    resume_from = resolve_resume(resume_from, checkpoint_manager)
+    start_update = (
+        checkpoint_manager.load(resume_from, model, optimizer)
+        if resume_from
+        else 0
+    )
+    if start_update >= max_updates:
+        raise ValueError(
+            f"Checkpoint is already at update {start_update}; set --max-updates higher "
+            "to continue training."
+        )
+    return checkpoint_manager, start_update, save_every_steps
+
+def tracked_snapshots(checkpointing: Mapping[str, Any]) -> dict[str, str]:
+    """Snapshot name -> validation metric (lower is better): ``best_metric`` is ``best``; ``extra_best_metrics`` adds more."""
+    tracked: dict[str, str] = {}
+    if checkpointing.get("best_metric"):
+        tracked["best"] = str(checkpointing["best_metric"])
+    for name, metric in (checkpointing.get("extra_best_metrics") or {}).items():
+        if name in tracked or name == "final":
+            raise ValueError(f"training.checkpointing.extra_best_metrics cannot reuse the snapshot name {name!r}.")
+        tracked[str(name)] = str(metric)
+    return tracked
+
+class BestSnapshots:
+    """Keeps one snapshot per tracked validation metric, each overwritten whenever its metric improves."""
+
+    def __init__(self, manager: TrainingCheckpointManager, model: torch.nn.Module, tracked: Mapping[str, str]) -> None:
+        self.manager, self.model, self.tracked = manager, model, dict(tracked)
+        self.best = {name: manager.snapshot_metrics(name).get(metric, math.inf) for name, metric in self.tracked.items()}
+        self.last_validation: dict[str, float] = {}
+
+    def update(self, step: int, metrics: Mapping[str, float]) -> None:
+        self.last_validation = {name: float(value) for name, value in metrics.items()}
+        for name, metric in self.tracked.items():
+            if metric not in metrics:
+                raise KeyError(f"The metric {metric!r} of snapshot {name!r} is not a validation metric.")
+            value = self.last_validation[metric]
+            if value < self.best[name]:
+                self.best[name] = value
+                self.manager.save_snapshot(name, self.model, step=step, metrics=self.last_validation)
+                print(f"New {name} snapshot: {metric}={value:.4f} at update {step}.")
+
+def supervision_identity(model: torch.nn.Module) -> dict[str, Any]:
+    """The weighting profile and its fixed normalizer; absent for unweighted runs so their checkpoints still resume."""
+    identity = getattr(model, "supervision_identity", lambda: None)()
+    return {} if identity is None else {"supervision_weighting": identity}

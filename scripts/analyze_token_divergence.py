@@ -68,11 +68,11 @@ from open_badger.analysis.tokens import (
     load_token_stack,
     token_distances,
 )
+from open_badger.config import load_training_config
 from open_badger.data.latents import LatentCache
 from open_badger.data.lerobot import observation_history_stride
 from open_badger.data.provenance import excluded_episodes
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records
-from open_badger.training.training import load_training_config
 
 STAGES = ("benchmark", "precision", "visual", "state", "select", "informative", "joint", "temporal", "plots")
 

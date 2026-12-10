@@ -15,9 +15,10 @@ from open_badger.data import (
     open_lerobot_dataset,
     returns_to_classes,
 )
-from open_badger.training.training import build_training_dataloader
+from open_badger.training.datasets import prepare_training_data
+from open_badger.training.loop import build_training_dataloader
+from open_badger.training.run import build_parser
 from scripts import prepare_outcomes
-from scripts import train as train_script
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_ROOT = REPO_ROOT / "datasets/molmoact2-droid-put-everything-in-box"
@@ -167,9 +168,9 @@ def test_critic_job_config_builds_labeled_dataset_through_train_script(
                   "strategy": "head_only"},
         "data": {"config": str(data_yaml)},
     }))
-    args = train_script._build_parser().parse_args(["--config", str(job_yaml), "--episodes", "1"])
+    args = build_parser().parse_args(["--config", str(job_yaml), "--episodes", "1"])
 
-    model_config, _, dataset, metadata, validation_sets = train_script._prepare_training_data(args)
+    model_config, _, dataset, metadata, validation_sets = prepare_training_data(args)
     assert validation_sets == {}
 
     assert isinstance(dataset, ReturnLabeledDataset)
@@ -182,7 +183,7 @@ def test_critic_job_config_builds_labeled_dataset_through_train_script(
 
 
 def test_shipped_critic_configs_compose():
-    from open_badger.training.training import load_training_config
+    from open_badger.config import load_training_config
 
     model_config, data_config = load_training_config(
         REPO_ROOT / "configs/training/train_value_critic.yaml"
@@ -272,8 +273,8 @@ def prepare_with_validation(tmp_path, synthetic_lerobot_root, validation, episod
         "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml")},
         "data": {"config": str(data_yaml)},
     }))
-    args = train_script._build_parser().parse_args(["--config", str(job_yaml)])
-    return train_script._prepare_training_data(args)
+    args = build_parser().parse_args(["--config", str(job_yaml)])
+    return prepare_training_data(args)
 
 
 def test_validation_split_removes_held_out_episodes_from_training(tmp_path, synthetic_lerobot_root):
@@ -405,11 +406,11 @@ def test_validation_split_comes_from_the_outcomes_file(tmp_path, synthetic_lerob
         "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml")},
         "data": {"config": "unused.yaml"},
     }))
-    args = train_script._build_parser().parse_args(
+    args = build_parser().parse_args(
         ["--config", str(tmp_path / "job.yaml"), "--data-config", str(tmp_path / "data.yaml")]
     )
 
-    _, data_config, train_set, _, validation_sets = train_script._prepare_training_data(args)
+    _, data_config, train_set, _, validation_sets = prepare_training_data(args)
 
     assert data_config["validation"]["resolved_episodes"] == {"failure": [1, 2]}
     assert set(validation_sets) == {"failure"}
@@ -417,7 +418,7 @@ def test_validation_split_comes_from_the_outcomes_file(tmp_path, synthetic_lerob
 
 
 def test_robocasa_data_config_composes_with_every_critic_job():
-    from open_badger.training.training import load_training_config
+    from open_badger.config import load_training_config
 
     for job in ("train_value_critic", "train_dinov2_critic", "train_vjepa2_critic"):
         model_config, data_config = load_training_config(
@@ -445,10 +446,10 @@ def prepare_with_source_filter(tmp_path, synthetic_lerobot_root, records, source
         "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml")},
         "data": {"config": "unused.yaml"},
     }))
-    args = train_script._build_parser().parse_args(
+    args = build_parser().parse_args(
         ["--config", str(tmp_path / "job.yaml"), "--data-config", str(tmp_path / "data.yaml")]
     )
-    return train_script._prepare_training_data(args)
+    return prepare_training_data(args)
 
 
 SOURCE_FILTER = {"sources": ["rollout"], "policy_prefixes": ["gr00t"]}

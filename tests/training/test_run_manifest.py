@@ -2,11 +2,11 @@ import json
 
 import torch
 
-from scripts.train import (
-    _code_revision,
-    _composition,
-    _run_manifest,
-    _write_run_manifest,
+from open_badger.training.manifest import (
+    code_revision,
+    episode_composition,
+    run_manifest,
+    write_run_manifest,
 )
 
 RECORDS = {
@@ -29,13 +29,13 @@ class Tiny(torch.nn.Module):
 
 
 def test_composition_counts_episodes_by_task_source_and_outcome():
-    out = _composition(RECORDS, [0, 1, 2, 3])
+    out = episode_composition(RECORDS, [0, 1, 2, 3])
     assert out["episodes"] == 4
     assert out["by_task"] == {"A": {"human/success": 1, "rollout/failure": 1, "rollout/success": 1}, "B": {"rollout/failure": 1}}
 
 
 def test_code_revision_reports_every_field_even_without_a_repository(tmp_path):
-    revision = _code_revision(tmp_path)
+    revision = code_revision(tmp_path)
     assert set(revision) == {"commit", "launcher_git_sha", "dirty", "tracked_diff_sha256", "changed_paths"}
 
 
@@ -45,7 +45,7 @@ def test_manifest_records_config_composition_parameters_and_normalization(tmp_pa
     data_config = {"source": {"root": str(tmp_path), "outcomes_path": str(outcomes), "episodes": [0, 1]},
                    "validation": {"resolved_episodes": {"A/rollout/success": [2], "B/rollout/failure": [3]}}}
     model_config = {"input": {"task_names": ["A", "B"]}, "training": {"seed": 42}}
-    path = _write_run_manifest(tmp_path / "run", model_config, data_config, Tiny(), [1, 2, 3], {"g": [1]}, max_updates=10, repository_root=tmp_path)
+    path = write_run_manifest(tmp_path / "run", model_config, data_config, Tiny(), [1, 2, 3], {"g": [1]}, max_updates=10, repository_root=tmp_path)
     manifest = json.loads(path.read_text(encoding="utf-8"))
     assert manifest["model_config"] == model_config and manifest["data_config"] == data_config and manifest["max_updates"] == 10
     assert manifest["parameters"]["total"] == 9 + 4 and manifest["parameters"]["trainable"] == 9 + 1
@@ -54,4 +54,4 @@ def test_manifest_records_config_composition_parameters_and_normalization(tmp_pa
     assert manifest["dataset"]["train"]["episode_ids"] == [0, 1] and manifest["dataset"]["train"]["episodes"] == 2
     assert manifest["dataset"]["validation"]["A/rollout/success"]["episodes"] == 1
     assert manifest["anchors"] == {"train": 3, "validation": {"g": 1}} and manifest["supervision_weighting"] is None
-    assert _run_manifest(model_config, data_config, Tiny(), [1], None, max_updates=1, repository_root=tmp_path)["anchors"]["validation"] == {}
+    assert run_manifest(model_config, data_config, Tiny(), [1], None, max_updates=1, repository_root=tmp_path)["anchors"]["validation"] == {}

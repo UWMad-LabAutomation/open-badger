@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from scripts.train import _run_vla_inference_smoke_test, _run_vla_smoke_test
+from open_badger.training.run import run_vla_inference_smoke_test, run_vla_smoke_test
 
 
 class ToyVLA(torch.nn.Module):
@@ -22,7 +22,7 @@ class ToyVLA(torch.nn.Module):
 def test_vla_smoke_test_uses_generic_training_step(capsys):
     model = ToyVLA()
 
-    _run_vla_smoke_test(model, [{"loss": torch.tensor(1.0)}])
+    run_vla_smoke_test(model, [{"loss": torch.tensor(1.0)}])
 
     assert "VLA forward/loss smoke test passed" in capsys.readouterr().out
 
@@ -31,14 +31,14 @@ def test_vla_inference_smoke_test_accepts_action_chunks(capsys):
     model = ToyVLA()
     actions = torch.zeros(1, 10, 6)
 
-    _run_vla_inference_smoke_test(model, [{"actions": actions}])
+    run_vla_inference_smoke_test(model, [{"actions": actions}])
 
     assert "VLA inference smoke test passed" in capsys.readouterr().out
 
 
 def test_vla_inference_smoke_test_requires_model_prediction_hook():
     with pytest.raises(TypeError, match="implement predict_action_chunk_from_batch"):
-        _run_vla_inference_smoke_test(torch.nn.Linear(1, 1), [{"input": torch.ones(1)}])
+        run_vla_inference_smoke_test(torch.nn.Linear(1, 1), [{"input": torch.ones(1)}])
 
 
 def test_vla_inference_smoke_test_rejects_non_finite_action_values():
@@ -46,4 +46,4 @@ def test_vla_inference_smoke_test_rejects_non_finite_action_values():
     actions = torch.full((1, 1, 1), float("nan"))
 
     with pytest.raises(FloatingPointError, match="VLA produced non-finite"):
-        _run_vla_inference_smoke_test(model, [{"actions": actions}])
+        run_vla_inference_smoke_test(model, [{"actions": actions}])

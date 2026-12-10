@@ -14,7 +14,7 @@ import sys
 import torch
 
 try:
-    from scripts import train as train_script
+    from open_badger.training import datasets as train_script
 except ImportError:  # run as `python scripts/audit_model.py`
     import train as train_script
 from open_badger.training.audit import (
@@ -23,7 +23,7 @@ from open_badger.training.audit import (
     summarize_optimizer,
     summarize_parameters,
 )
-from open_badger.training.training import (
+from open_badger.training.loop import (
     build_model,
     build_optimizer,
     build_training_dataloader,

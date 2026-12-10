@@ -37,8 +37,10 @@ from open_badger.training.critic_evaluation import (
     monte_carlo_advantage,
     n_step_advantage,
 )
-from open_badger.training.training import build_model, load_training_config
-from scripts.train import _build_parser, _prepare_training_data
+from open_badger.training.datasets import prepare_training_data
+from open_badger.training.loop import build_model
+from open_badger.config import load_training_config
+from open_badger.training.run import build_parser
 
 DEFAULT_PENALTIES = (0, 300, 600, 900, 1200, 1800, 2400)
 STAGES = 5
@@ -61,8 +63,8 @@ def load_evaluation(
 ) -> tuple[torch.nn.Module, int, dict[str, Any], dict[str, Any], dict[str, Any], Mapping[str, Any], tuple[Any, Any]]:
     """``(model, step, model_config, data_config, loader_config, groups, (metadata, native_metadata))``."""
     options = ["--config", str(config)] + (["--data-config", str(data_config)] if data_config else [])
-    args = _build_parser().parse_args(options)
-    model_config, data_config_loaded, train_set, metadata, groups = _prepare_training_data(args, held_out=split)
+    args = build_parser().parse_args(options)
+    model_config, data_config_loaded, train_set, metadata, groups = prepare_training_data(args, held_out=split)
     model, step = load_critic(config, data_config, checkpoint, metadata, train_set.meta)
     if not hasattr(model, "reconstructed_return"):
         raise ValueError("The evaluation scripts need a factorized critic (vjepa_factorized_critic).")

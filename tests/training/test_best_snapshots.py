@@ -1,6 +1,6 @@
 import pytest
 
-from scripts.train import _BestSnapshots, _tracked_snapshots
+from open_badger.training.checkpointing import BestSnapshots, tracked_snapshots
 
 
 class FakeManager:
@@ -15,18 +15,18 @@ class FakeManager:
 
 
 def test_tracked_snapshots_name_best_metric_and_extras():
-    assert _tracked_snapshots({"best_metric": "val/m"}) == {"best": "val/m"}
-    assert _tracked_snapshots({"best_metric": "val/m", "extra_best_metrics": {"best_post": "val_autonomous/post"}}) == {
+    assert tracked_snapshots({"best_metric": "val/m"}) == {"best": "val/m"}
+    assert tracked_snapshots({"best_metric": "val/m", "extra_best_metrics": {"best_post": "val_autonomous/post"}}) == {
         "best": "val/m", "best_post": "val_autonomous/post"}
-    assert _tracked_snapshots({}) == {}
+    assert tracked_snapshots({}) == {}
     for bad in ({"best_metric": "m", "extra_best_metrics": {"best": "x"}}, {"extra_best_metrics": {"final": "x"}}):
         with pytest.raises(ValueError, match="cannot reuse"):
-            _tracked_snapshots(bad)
+            tracked_snapshots(bad)
 
 
 def test_each_snapshot_follows_its_own_metric():
     manager = FakeManager()
-    tracker = _BestSnapshots(manager, object(), {"best": "val/mae", "best_post": "val_autonomous/post"})
+    tracker = BestSnapshots(manager, object(), {"best": "val/mae", "best_post": "val_autonomous/post"})
     tracker.update(100, {"val/mae": 5.0, "val_autonomous/post": 9.0})
     tracker.update(200, {"val/mae": 4.0, "val_autonomous/post": 9.5})
     tracker.update(300, {"val/mae": 4.5, "val_autonomous/post": 8.0})
@@ -36,7 +36,7 @@ def test_each_snapshot_follows_its_own_metric():
 
 def test_resume_keeps_an_existing_snapshot_unless_beaten_and_missing_metrics_raise():
     manager = FakeManager({"best": {"val/mae": 3.0}})
-    tracker = _BestSnapshots(manager, object(), {"best": "val/mae"})
+    tracker = BestSnapshots(manager, object(), {"best": "val/mae"})
     tracker.update(10, {"val/mae": 3.5})
     assert manager.saved == []
     with pytest.raises(KeyError, match="not a validation metric"):

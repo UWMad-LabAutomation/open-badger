@@ -12,8 +12,8 @@ from open_badger.data import (
     open_lerobot_dataset,
     read_frame_columns,
 )
+from open_badger.training.datasets import held_out_test_episodes, split_validation
 from scripts import prepare_critic_split
-from scripts.train import _split_validation, _test_episodes
 
 VALUE_CONFIG = {"num_bins": 201, "step_penalty": 1.0, "failure_penalty": 600.0, "max_episode_length": 1200}
 CONFIG = ReturnConfig.from_mapping(VALUE_CONFIG)
@@ -116,20 +116,20 @@ def test_cache_rejects_other_settings_and_unknown_tasks(windows, tmp_path):
 
 
 def test_validation_groups_by_task_and_outcome():
-    groups = _split_validation(
+    groups = split_validation(
         {"validation": {"episodes": [0, 1, 2], "group_by": "task"}}, [0, 1, 2, 3], OUTCOMES, RECORDS
     )
     assert groups == {"B/success": [0], "A/success": [2], "A/failure": [1]}
 
 
 def test_validation_groups_by_task_source_and_outcome():
-    groups = _split_validation(
+    groups = split_validation(
         {"validation": {"episodes": [0, 1, 2], "group_by": "task_source"}}, [0, 1, 2, 3], OUTCOMES, RECORDS
     )
     assert groups == {"B/human/success": [0], "A/rollout/success": [2], "A/rollout/failure": [1]}
     unknown = {**RECORDS, 1: {**RECORDS[1], "source": None}}
     with pytest.raises(ValueError, match="no known source"):
-        _split_validation({"validation": {"episodes": [0, 1, 2], "group_by": "task_source"}}, [0, 1, 2, 3], OUTCOMES, unknown)
+        split_validation({"validation": {"episodes": [0, 1, 2], "group_by": "task_source"}}, [0, 1, 2, 3], OUTCOMES, unknown)
 
 
 def test_anchor_table_lists_task_and_frame_of_every_anchor(windows):
@@ -148,8 +148,8 @@ def test_test_split_is_stratified_and_excluded(tmp_path):
 
     path = tmp_path / "split.json"
     path.write_text(json.dumps({"test_episodes": test}))
-    assert _test_episodes({"split": {"path": str(path)}}) == test
-    assert _test_episodes({}) == []
+    assert held_out_test_episodes({"split": {"path": str(path)}}) == test
+    assert held_out_test_episodes({}) == []
 
 
 def test_quantile_stats_use_only_the_given_frames():

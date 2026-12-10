@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 import torch
 
+from open_badger.config import load_training_config
 from open_badger.models.critics.weighting import SupervisionWeighting, phase_ratios
-from open_badger.training.training import load_training_config
 
 REPO = Path(__file__).resolve().parents[3]
 JOB = REPO / "configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml"

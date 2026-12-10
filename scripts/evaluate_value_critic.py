@@ -34,6 +34,7 @@ from torch.utils.data import DataLoader, Subset
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from open_badger.config import load_training_config
 from open_badger.data import (
     OUTCOMES_RELATIVE_PATH,
     classes_to_returns,
@@ -41,9 +42,9 @@ from open_badger.data import (
     load_episode_records,
 )
 from open_badger.models.critics.weighting import PHASES, SupervisionWeighting
-from open_badger.training.training import load_training_config
+from open_badger.training.datasets import prepare_training_data
+from open_badger.training.run import build_parser
 from scripts.evaluate_factorized_critic import load_critic
-from scripts.train import _build_parser, _prepare_training_data
 
 METRICS = ("cross_entropy", "expected_return_mae", "normalized_return_mae", "support_normalized_return_mae",
            "accuracy", "expected_abs_bin_error", "mean_abs_bin_error", "pred_success_mass", "true_success_rate")
@@ -208,7 +209,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     options = ["--config", str(args.config)] + (["--data-config", str(args.data_config)] if args.data_config else [])
     options += ["--all-sources"] if args.all_sources else []
-    model_config, data_config, train_set, metadata, groups = _prepare_training_data(_build_parser().parse_args(options), held_out=args.split)
+    model_config, data_config, train_set, metadata, groups = prepare_training_data(build_parser().parse_args(options), held_out=args.split)
     model, step = load_critic(args.config, args.data_config, args.checkpoint, metadata, train_set.meta)
     loader = loader_options(data_config, args.batch_size, args.num_workers)
     source = data_config["source"]
