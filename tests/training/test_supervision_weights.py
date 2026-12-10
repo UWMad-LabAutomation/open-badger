@@ -8,6 +8,7 @@ from open_badger.training.training import load_training_config
 
 REPO = Path(__file__).resolve().parents[2]
 JOB = REPO / "configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml"
+UNIFORM_JOB = REPO / "configs/training/train_vjepa_state_value_critic_uniform.yaml"
 TASKS = ["A", "B", "C"]
 
 
@@ -113,3 +114,33 @@ def test_phase_ratios_pool_numerators_into_means_over_each_phase():
     assert out["val/a/pre_cross_entropy"] == pytest.approx(2.0) and out["val/a/post_fraction"] == 0.75
     assert "val/b/pre_cross_entropy" not in out and out["val/b/post_expected_abs_bin_error"] == pytest.approx(5.0)
     assert not [k for k in out if "phase_" in k] and out["val/loss"] == 1.0
+
+
+def test_uniform_profile_with_onsets_defines_phases_but_does_not_weight():
+    weighting = SupervisionWeighting.from_config({"profile": "uniform", "ramp_frames": 32, "onsets": {"A": 208, "B": None, "C": 32}}, TASKS)
+    assert not weighting.weighted and SupervisionWeighting.from_config(config(), TASKS).weighted
+    assert weights(weighting, "A", [0, 208, 300]) == [1.0, 1.0, 1.0]
+    frames, ids = torch.tensor([0, 176, 192, 208, 224, 240, 100, 0]), torch.tensor([0, 0, 0, 0, 0, 0, 1, 2])
+    assert weighting.phases(ids, frames).tolist() == [0, 0, 1, 1, 1, 2, -1, 0]
+    assert weighting.fixed_mean(ids, frames) == 1.0
+    with pytest.raises(ValueError, match="must list every task"):
+        SupervisionWeighting.from_config({"profile": "uniform", "onsets": {"A": 1}}, TASKS)
+
+
+def test_uniform_job_differs_from_the_weighted_job_only_in_the_loss_weighting_and_snapshots():
+    uniform, uniform_data = load_training_config(UNIFORM_JOB)
+    weighted, weighted_data = load_training_config(JOB)
+    assert uniform_data == weighted_data and uniform_data["source_filter"] is None
+    for section in ("finetuning", "predictive", "value", "input", "runtime", "model"):
+        assert uniform[section] == weighted[section], section
+    shared = {k: v for k, v in uniform["training"].items() if k != "checkpointing"}
+    assert shared == {k: v for k, v in weighted["training"].items() if k != "checkpointing"}
+    names = uniform["input"]["task_names"]
+    a, b = (SupervisionWeighting.from_config(c["supervision_weighting"], names) for c in (uniform, weighted))
+    assert not a.weighted and b.weighted and a.onsets == b.onsets and a.ramp_frames == b.ramp_frames
+    assert uniform["input"]["use_actions"] is False and uniform["predictive"]["loss_weight"] == 10.0
+    assert uniform["value"]["failure_penalty"] == 1050.0 and uniform["value"]["num_bins"] == 201
+    checkpointing = uniform["training"]["checkpointing"]
+    assert checkpointing["best_metric"] == "val/expected_return_mae"
+    assert checkpointing["extra_best_metrics"] == {
+        "best_autonomous": "val_autonomous/expected_return_mae", "best_post_divergence": "val_autonomous/post_expected_return_mae"}

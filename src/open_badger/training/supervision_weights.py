@@ -65,7 +65,7 @@ class SupervisionWeighting:
             raise ValueError(f"supervision_weighting.normalization must be one of {NORMALIZATIONS}.")
         names = tuple(str(n) for n in task_names)
         onsets: dict[str, int | None] = {}
-        if profile == "onset_ramp":
+        if profile == "onset_ramp" or config.get("onsets"):
             listed = config.get("onsets") or {}
             unknown, missing = sorted(set(listed) - set(names)), [n for n in names if n not in listed]
             if unknown or missing:
@@ -83,6 +83,11 @@ class SupervisionWeighting:
         if ramp <= 0:
             raise ValueError("supervision_weighting.ramp_frames must be positive.")
         return cls(profile, names, normalization, min_weight, ramp, onsets)
+
+    @property
+    def weighted(self) -> bool:
+        """False for ``uniform``: the loss is then the plain value cross-entropy and the onsets only define evaluation phases."""
+        return self.profile != "uniform"
 
     def onset_of(self, task_ids: torch.Tensor) -> torch.Tensor:
         """Float64 onset frame of every task id, NaN for tasks without one."""

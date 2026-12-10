@@ -103,3 +103,17 @@ def test_evaluation_reports_phase_numerators_that_pool_to_per_phase_means(tmp_pa
     uniform = weighted_critic(tmp_path, weighting={"profile": "uniform"})
     uniform.configure_supervision(*anchors())
     assert not [k for k in evaluate(uniform, {"all": [batch]}) if "phase_" in k]
+
+
+def test_uniform_profile_with_onsets_trains_on_the_plain_loss_and_still_reports_phases(tmp_path):
+    batch = batch_with_frames()
+    plain = weighted_critic(tmp_path, weighting=None).train()
+    uniform = weighted_critic(tmp_path, weighting={"profile": "uniform", "ramp_frames": 32, "onsets": {"A": 32, "B": None}}).train()
+    uniform.configure_supervision(*anchors())
+    torch.manual_seed(2)
+    a = plain.training_step(batch)
+    torch.manual_seed(2)
+    b = uniform.training_step(batch)
+    assert b["loss"].dtype == a["loss"].dtype and b["loss"].item() == pytest.approx(a["loss"].item(), rel=1e-6)
+    assert "loss_q_weighted" not in b["metrics"] and "supervision_weight_mean" not in b["metrics"]
+    assert [k for k in evaluate(uniform, {"all": [batch]}) if "phase_pre_frac" in k]

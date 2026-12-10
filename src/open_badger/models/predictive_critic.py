@@ -371,7 +371,7 @@ class VJEPAPredictiveQCritic(ValueCritic):
         outputs = self(inputs)
         loss_q = self.compute_loss(batch, outputs)
         loss_value, weight_mean = loss_q, None
-        if self.training and self.supervision is not None:
+        if self.training and self.supervision is not None and self.supervision.weighted:
             loss_value, weight_mean = self._weighted_value_loss(batch, outputs)
         loss_pred = self._prediction_loss(inputs, outputs)
         total = loss_value if loss_pred is None else loss_value + self.loss_weight * loss_pred
