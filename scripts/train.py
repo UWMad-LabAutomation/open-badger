@@ -21,6 +21,7 @@ from open_badger.data import (
     ReturnConfig,
     ReturnLabeledDataset,
     effective_episode_lengths,
+    episode_sources,
     excluded_episodes,
     load_episode_records,
     observation_history_stride,
@@ -31,6 +32,7 @@ from open_badger.data import (
 )
 from open_badger.logging import ExperimentLogger, default_run_name
 from open_badger.training.checkpointing import TrainingCheckpointManager
+from open_badger.training.supervision_weights import phase_ratios
 from open_badger.training.training import (
     build_model,
     build_lr_schedule,
@@ -151,6 +153,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Override data.embodiment.normalize_gripper.",
+    )
+    parser.add_argument(
+        "--all-sources",
+        action="store_true",
+        help="Ignore data.source_filter (keep human demonstrations), e.g. to evaluate a critic trained with them.",
     )
     parser.add_argument("--revision", help="Override data.source.revision.")
     parser.add_argument("--strategy", help="Override the configured fine-tuning strategy.")
@@ -324,6 +331,8 @@ def _prepare_training_data(
     if args.outcomes_path is not None:
         source["outcomes_path"] = str(args.outcomes_path)
     data_config["source"] = source
+    if args.all_sources:
+        data_config["source_filter"] = None
     if args.image_keys is not None:
         data_config.setdefault("features", {})["image_keys"] = args.image_keys
     if args.normalize_gripper is not None:
@@ -401,6 +410,12 @@ def _prepare_training_data(
             **(data_config.get("validation") or {}),
             "resolved_episodes": validation_episodes,
         }
+        if data_config["validation"].get("group_by") == "task_source":
+            pools = {
+                pool: [name for name in validation_episodes if name.split("/")[1] == source]
+                for pool, source in (("autonomous", "rollout"), ("human", "human"))
+            }
+            data_config["validation"]["pools"] = {pool: names for pool, names in pools.items() if names}
         stride = max(1, int((data_config["validation"] or {}).get("frame_stride", 1)))
         for group, episodes in validation_episodes.items():
             group_dataset = wrap(open_lerobot_dataset(data_config, episodes=episodes))
@@ -455,7 +470,7 @@ def _split_validation(
     ``validation.episodes`` lists them explicitly, and ``validation.split`` selects the episodes
     whose outcomes record has that ``split`` value; otherwise ``num_success`` and
     ``num_failure`` are drawn with ``seed``, stratified by episode outcome. ``group_by: task``
-    names the groups ``<task>/<outcome>``.
+    names the groups ``<task>/<outcome>``; ``task_source`` names them ``<task>/<source>/<outcome>``.
     """
     validation = data_config.get("validation") or {}
     explicit = validation.get("episodes")
@@ -493,13 +508,16 @@ def _split_validation(
         groups = {"success": held_success, "failure": held_failure}
     else:
         return {}
-    if validation.get("group_by") == "task":
+    group_by = validation.get("group_by")
+    if group_by in ("task", "task_source"):
         if records is None:
-            raise ValueError("validation.group_by: task needs episode outcome records.")
+            raise ValueError(f"validation.group_by: {group_by} needs episode outcome records.")
+        sources = episode_sources(records, [e for eps in groups.values() for e in eps]) if group_by == "task_source" else {}
         by_task: dict[str, list[int]] = {}
         for name, eps in groups.items():
             for e in eps:
-                by_task.setdefault(f"{records[e].get('task')}/{name}", []).append(e)
+                parts = [str(records[e].get("task")), *([sources[e]] if sources else []), name]
+                by_task.setdefault("/".join(parts), []).append(e)
         groups = by_task
     groups = {name: eps for name, eps in groups.items() if eps}
     if sum(len(eps) for eps in groups.values()) >= len(candidates):
@@ -626,6 +644,7 @@ def _prepare_checkpointing(
             "seed": model_training.get("seed"),
             "sampling": dict(data_config.get("sampling", {}) or {}),
             "finetuning": finetuning,
+            **_supervision_identity(model),
         },
     )
     resume_from = (
@@ -645,6 +664,55 @@ def _prepare_checkpointing(
             "to continue training."
         )
     return checkpoint_manager, start_update, save_every_steps
+
+
+def _tracked_snapshots(checkpointing: Mapping[str, Any]) -> dict[str, str]:
+    """Snapshot name -> validation metric (lower is better): ``best_metric`` is ``best``; ``extra_best_metrics`` adds more."""
+    tracked: dict[str, str] = {}
+    if checkpointing.get("best_metric"):
+        tracked["best"] = str(checkpointing["best_metric"])
+    for name, metric in (checkpointing.get("extra_best_metrics") or {}).items():
+        if name in tracked or name == "final":
+            raise ValueError(f"training.checkpointing.extra_best_metrics cannot reuse the snapshot name {name!r}.")
+        tracked[str(name)] = str(metric)
+    return tracked
+
+
+class _BestSnapshots:
+    """Keeps one snapshot per tracked validation metric, each overwritten whenever its metric improves."""
+
+    def __init__(self, manager: TrainingCheckpointManager, model: torch.nn.Module, tracked: Mapping[str, str]) -> None:
+        self.manager, self.model, self.tracked = manager, model, dict(tracked)
+        self.best = {name: manager.snapshot_metrics(name).get(metric, math.inf) for name, metric in self.tracked.items()}
+        self.last_validation: dict[str, float] = {}
+
+    def update(self, step: int, metrics: Mapping[str, float]) -> None:
+        self.last_validation = {name: float(value) for name, value in metrics.items()}
+        for name, metric in self.tracked.items():
+            if metric not in metrics:
+                raise KeyError(f"The metric {metric!r} of snapshot {name!r} is not a validation metric.")
+            value = self.last_validation[metric]
+            if value < self.best[name]:
+                self.best[name] = value
+                self.manager.save_snapshot(name, self.model, step=step, metrics=self.last_validation)
+                print(f"New {name} snapshot: {metric}={value:.4f} at update {step}.")
+
+
+def _supervision_identity(model: torch.nn.Module) -> dict[str, Any]:
+    """The weighting profile and its fixed normalizer; absent for unweighted runs so their checkpoints still resume."""
+    identity = getattr(model, "supervision_identity", lambda: None)()
+    return {} if identity is None else {"supervision_weighting": identity}
+
+
+def _configure_supervision(model: torch.nn.Module, dataset: Dataset) -> None:
+    """Fix the weight normalizer of a weighted critic from the training anchors and print the weighting."""
+    if getattr(model, "supervision", None) is None:
+        return
+    tasks, frames = dataset.anchor_table()
+    normalizer = model.configure_supervision(tasks, frames)
+    print("Supervision weighting (the same task weights apply to human and autonomous episodes):")
+    for line in model.supervision.summary(tasks, frames, normalizer):
+        print(f"  {line}")
 
 
 def _create_training_logger(
@@ -801,8 +869,9 @@ def _run_training(
     )
     validate = None
     validate_every = int((model_training.get("validation", {}) or {}).get("every_steps") or 0)
-    best_metric = (model_training.get("checkpointing", {}) or {}).get("best_metric")
-    if best_metric and not (validation_sets and validate_every > 0):
+    checkpointing = model_training.get("checkpointing", {}) or {}
+    tracked = _tracked_snapshots(checkpointing)
+    if tracked and not (validation_sets and validate_every > 0):
         raise ValueError("training.checkpointing.best_metric needs validation sets and validation.every_steps.")
     if validation_sets and validate_every > 0:
         device = model_config.get("runtime", {}).get("device")
@@ -816,7 +885,8 @@ def _run_training(
             name: build_training_dataloader(dataset, {"loader": loader_config})
             for name, dataset in validation_sets.items()
         }
-        validate = lambda: evaluate(model, validation_loaders, device=device)  # noqa: E731
+        pools = (data_config.get("validation") or {}).get("pools")
+        validate = lambda: phase_ratios(evaluate(model, validation_loaders, device=device, pools=pools))  # noqa: E731
         print(
             "Validation every "
             f"{validate_every} updates on {sum(len(d) for d in validation_sets.values())} frames: "
@@ -825,20 +895,9 @@ def _run_training(
             )
         )
     after_validate = None
-    last_validation: dict[str, float] = {}
-    if best_metric:
-        best_value = checkpoint_manager.snapshot_metrics("best").get(best_metric, math.inf)
-
-        def after_validate(step: int, metrics: Mapping[str, float]) -> None:
-            nonlocal best_value, last_validation
-            if best_metric not in metrics:
-                raise KeyError(f"best_metric {best_metric!r} is not a validation metric.")
-            last_validation = {name: float(value) for name, value in metrics.items()}
-            value = last_validation[best_metric]
-            if value < best_value:
-                best_value = value
-                checkpoint_manager.save_snapshot("best", model, step=step, metrics=last_validation)
-                print(f"New best {best_metric}={value:.4f} at update {step}.")
+    snapshots = _BestSnapshots(checkpoint_manager, model, tracked) if tracked else None
+    if snapshots is not None:
+        after_validate = snapshots.update
 
     try:
         result = train(
@@ -864,8 +923,8 @@ def _run_training(
             lr_schedule=lr_schedule,
             after_validate=after_validate,
         )
-        if best_metric:
-            checkpoint_manager.save_snapshot("final", model, step=result.steps, metrics=last_validation)
+        if snapshots is not None:
+            checkpoint_manager.save_snapshot("final", model, step=result.steps, metrics=snapshots.last_validation)
     finally:
         logger.close()
     print(f"Training complete: updates={result.steps}, loss={result.loss:.6f}")
@@ -884,6 +943,7 @@ def main() -> None:
     )
     if not isinstance(model, torch.nn.Module):
         raise TypeError("The model registry must return a torch.nn.Module.")
+    _configure_supervision(model, dataset)
 
     print(
         f"Dataset: {metadata.dataset_id} @ {metadata.revision}; "

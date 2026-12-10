@@ -727,3 +727,18 @@ def test_train_averages_each_metric_over_the_microbatches_that_report_it():
     )
 
     assert result.metrics["occasional"] == 6.0
+
+
+def test_evaluate_pools_selected_groups():
+    groups = {
+        "a": value_batches([1.0, 1.0]),
+        "b": value_batches([4.0]),
+        "c": value_batches([10.0]),
+    }
+
+    metrics = evaluate(ScoreModel(), groups, pools={"autonomous": ["a", "b"], "human": ["c"]})
+
+    assert metrics["val_autonomous/loss"] == 2.0 and metrics["val_human/loss"] == 10.0
+    assert metrics["val_autonomous/double"] == 4.0 and metrics["val/loss"] == 4.0
+    with pytest.raises(ValueError, match="unknown"):
+        evaluate(ScoreModel(), groups, pools={"x": ["missing"]})

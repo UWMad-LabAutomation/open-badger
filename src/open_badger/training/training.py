@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -513,11 +513,13 @@ def evaluate(
     groups: Mapping[str, Iterable[Mapping[str, Any]]],
     *,
     device: str | torch.device | None = None,
+    pools: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, float]:
     """Sample-weighted mean loss and metrics over named validation groups, without gradients.
 
     Returns ``val/<group>/<name>`` for each group plus pooled ``val/<name>`` over all groups
-    (the group level is omitted when there is a single group). The model is left in the
+    (the group level is omitted when there is a single group). ``pools`` maps a name to some
+    groups and adds ``val_<pool>/<name>`` pooled over just those. The model is left in the
     mode it was in before the call.
     """
     target_device = torch.device(device) if device is not None else getattr(model, "device", None)
@@ -558,6 +560,13 @@ def evaluate(
     total_count = sum(counts.values())
     for name, total in pooled.items():
         metrics[f"val/{name}"] = total / total_count
+    for pool, members in (pools or {}).items():
+        unknown = sorted(set(members) - set(totals))
+        if unknown or not members:
+            raise ValueError(f"Validation pool {pool!r} names unknown or no groups: {unknown}.")
+        size = sum(counts[g] for g in members)
+        for name in totals[members[0]]:
+            metrics[f"val_{pool}/{name}"] = sum(totals[g][name] for g in members) / size
     return metrics
 
 
