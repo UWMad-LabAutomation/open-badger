@@ -768,8 +768,8 @@ class ValueCritic(Model):
             nn.Linear(in_features, hidden), nn.GELU(), nn.Linear(hidden, self.num_value_bins)
         )
 
-    def compute_loss(self, batch: Any, outputs: Any) -> torch.Tensor:
-        """Cross-entropy between the predicted return distribution and the return class."""
+    def _loss_inputs(self, batch: Any, outputs: Any) -> tuple[torch.Tensor, torch.Tensor]:
+        """Validated ``(logits, return classes)`` of a batch."""
         name = type(self).__name__
         if not isinstance(batch, Mapping):
             raise TypeError(f"{name} loss batches must be mappings.")
@@ -792,7 +792,17 @@ class ValueCritic(Model):
             raise ValueError(
                 f"{self.target_key!r} must hold integer classes in [0, {self.num_value_bins - 1}]."
             )
-        return nn.functional.cross_entropy(logits.float(), targets.long())
+        return logits, targets.long()
+
+    def compute_loss(self, batch: Any, outputs: Any) -> torch.Tensor:
+        """Cross-entropy between the predicted return distribution and the return class."""
+        logits, targets = self._loss_inputs(batch, outputs)
+        return nn.functional.cross_entropy(logits.float(), targets)
+
+    def sample_losses(self, batch: Any, outputs: Any) -> torch.Tensor:
+        """The cross-entropy of every sample, ``[batch]``; its mean is :meth:`compute_loss`."""
+        logits, targets = self._loss_inputs(batch, outputs)
+        return nn.functional.cross_entropy(logits.float(), targets, reduction="none")
 
     def compute_metrics(self, batch: Any, outputs: Any) -> dict[str, float]:
         logits = outputs["logits"].float()

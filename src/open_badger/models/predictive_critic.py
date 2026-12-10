@@ -20,6 +20,7 @@ from open_badger.data.returns import (
     returns_to_classes,
 )
 from open_badger.models.registry import ModelRegistry, ValueCritic
+from open_badger.training.supervision_weights import PHASES, SupervisionWeighting
 
 # Order of the non-visual tokens; also the type-embedding index of each kind.
 LATENT, READOUT, TASK, STATE, ACTION = range(5)
@@ -137,6 +138,8 @@ class VJEPAPredictiveQCritic(ValueCritic):
         width = int(predictive.get("width", 384))
         heads = int(predictive.get("heads", 6))
         self.loss_weight = float(predictive.get("loss_weight", 0.0))
+        self.supervision = SupervisionWeighting.from_config(self.config.get("supervision_weighting"), self.task_names)
+        self.weight_normalizer: float | None = None
         self.diagnostics_every = int(predictive.get("gradient_diagnostics_every", 0) or 0)
         self.accumulation = int((self.config.get("training", {}) or {}).get("gradient_accumulation_steps", 1))
         self._training_calls = 0
@@ -313,20 +316,78 @@ class VJEPAPredictiveQCritic(ValueCritic):
             offset += len(block)
         return metrics
 
+    def configure_supervision(self, task_ids: torch.Tensor, frames: torch.Tensor) -> float | None:
+        """Fix the weight normalizer from the training anchors' tasks and frames; ``None`` without weighting."""
+        if self.supervision is None:
+            return None
+        self.weight_normalizer = self.supervision.fixed_mean(task_ids, frames)
+        return self.weight_normalizer
+
+    def supervision_identity(self) -> dict[str, Any] | None:
+        if self.supervision is None:
+            return None
+        return {**self.supervision.to_dict(), "normalizer": self.weight_normalizer}
+
+    def _weighted_value_loss(self, batch: Mapping[str, Any], outputs: Mapping[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+        """``(mean(weight * CE) / normalizer, batch mean of the raw weights)``."""
+        if self.weight_normalizer is None:
+            raise RuntimeError("Call configure_supervision() with the training anchors before training with supervision_weighting.")
+        logits = outputs["logits"]
+        weights = self.supervision.weights(
+            torch.as_tensor(batch["task_id"], device=logits.device), torch.as_tensor(batch["frame_index"], device=logits.device)
+        ).to(torch.float32)
+        losses = self.sample_losses(batch, outputs)
+        return (weights * losses).mean() / self.weight_normalizer, weights.mean()
+
+    def _phase_numerators(self, batch: Mapping[str, Any], outputs: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        """Per phase of the task's divergence onset: the batch share and the batch mean of each error where in that phase (else 0).
+
+        Pooled over validation groups (see ``phase_ratios``) these give the mean error per phase.
+        """
+        logits = outputs["logits"]
+        phase = self.supervision.phases(
+            torch.as_tensor(batch["task_id"], device=logits.device), torch.as_tensor(batch["frame_index"], device=logits.device)
+        )
+        config = ReturnConfig.from_mapping(self.config.get("value") or {})
+        grid = classes_to_returns(torch.arange(self.num_value_bins), config).to(logits.device)
+        probabilities = outputs["probabilities"].float()
+        target = torch.as_tensor(batch["return_class"], device=logits.device).reshape(-1).long()
+        errors = {
+            "cross_entropy": self.sample_losses(batch, outputs),
+            "expected_return_mae": ((probabilities * grid).sum(-1) - torch.as_tensor(batch["return"], device=logits.device).float().reshape(-1)).abs(),
+            "expected_abs_bin_error": ((probabilities * torch.arange(self.num_value_bins, device=logits.device)).sum(-1) - target).abs(),
+        }
+        out = {}
+        for index, name in enumerate(PHASES):
+            mask = (phase == index).float()
+            out[f"phase_{name}_frac"] = mask.mean()
+            for metric, value in errors.items():
+                out[f"phase_{name}_{metric}_num"] = (value * mask).mean()
+        return out
+
     def training_step(self, batch: Mapping[str, Any]) -> dict[str, Any]:
-        """Training returns ``L_Q + loss_weight * L_P``; evaluation returns ``L_Q`` alone."""
+        """Training returns ``L_Q + loss_weight * L_P`` (``L_Q`` weighted when configured); evaluation returns the unweighted ``L_Q``."""
         inputs = self.preprocess_batch(batch)
         outputs = self(inputs)
         loss_q = self.compute_loss(batch, outputs)
+        loss_value, weight_mean = loss_q, None
+        if self.training and self.supervision is not None:
+            loss_value, weight_mean = self._weighted_value_loss(batch, outputs)
         loss_pred = self._prediction_loss(inputs, outputs)
-        total = loss_q if loss_pred is None else loss_q + self.loss_weight * loss_pred
+        total = loss_value if loss_pred is None else loss_value + self.loss_weight * loss_pred
         metrics: dict[str, Any] = {}
         if self.training and self._diagnostics_due() and loss_pred is not None:
-            metrics.update(self._gradient_diagnostics(loss_q, loss_pred))
+            metrics.update(self._gradient_diagnostics(loss_value, loss_pred))
         with torch.no_grad():
             metrics.update(self.compute_metrics(batch, outputs))
             metrics["loss_q"] = loss_q.detach()
             metrics["loss_total"] = total.detach()
+            if not self.training and self.supervision is not None and self.supervision.onsets:
+                metrics.update(self._phase_numerators(batch, outputs))
+            if weight_mean is not None:
+                metrics["loss_q_weighted"] = loss_value.detach()
+                metrics["supervision_weight_mean"] = weight_mean.detach()
+                metrics["supervision_weight_normalizer"] = self.weight_normalizer
             if loss_pred is not None:
                 metrics["loss_pred"] = loss_pred.detach()
                 metrics["loss_pred_weighted"] = self.loss_weight * loss_pred.detach()
@@ -372,6 +433,8 @@ class VJEPAFactorizedCritic(VJEPAPredictiveQCritic):
 
     def build_network(self) -> None:
         super().build_network()
+        if self.supervision is not None:
+            raise ValueError("supervision_weighting is only implemented for the predictive Q critic.")
         value_config = self.config.get("value", {}) or {}
         width = int((self.config.get("predictive", {}) or {}).get("width", 384))
         self.outcome_head = nn.Linear(width, 1)
