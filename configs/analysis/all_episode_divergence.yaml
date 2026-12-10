@@ -1,0 +1,28 @@
+# Outcome divergence over every episode of the dataset, with human demonstrations as a separate reference population
+# (scripts/analyze_all_episode_divergence.py). Everything not set here, including the statistics block, comes from the
+# base config, so the numbers stay comparable with the six-task audit.
+
+base: configs/analysis/token_divergence.yaml
+
+output_root: outputs/all_episode_divergence
+task_set: all17
+
+stages: [verify, visual, state, joint, cohort, temporal, reference, plots, report]
+
+populations:
+  # H: successful human demonstrations. S / F: successful / failed autonomous rollouts of a policy with one of these prefixes.
+  # An episode with another or unknown provenance stops the run.
+  policy_prefixes: [gr00t]
+
+reference:
+  # Active humans a timestep needs for the human-referenced statistics.
+  min_humans: 6
+
+cohort:
+  # Rollouts still active at each end frame, followed over every frame up to it (visual, state and joint distances).
+  end_frames: [64, 128, 192, 256, 384]
+
+plots:
+  heatmap_every: 4
+  animate: false
+  kinds: [population, heatmaps, timestep_token, token_curves, state_curves, auroc, noise_floor, composition]

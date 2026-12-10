@@ -64,7 +64,7 @@ def load_series(store: StatStore, task: str, names: Sequence[str] | None = None)
         if not saved["eligible"]:
             continue
         for key, value in saved.items():
-            if key in ("eligible", "n_success", "n_failure", "episodes", "success", "episode_lengths", "timestep", "alphas") \
+            if key in ("eligible", "n_success", "n_failure", "episodes", "success", "episode_lengths", "timestep", "alphas", "human_episodes", "n_human", "ref__eligible") \
                     or key.startswith(("D_", "info_")) or key.endswith("__episodes"):
                 continue
             if names is None or key in names:
