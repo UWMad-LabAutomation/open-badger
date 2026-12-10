@@ -1,0 +1,54 @@
+# Action divergence and its combination with the visual and state analyses (scripts/analyze_action_divergence.py).
+# Everything not set here, including the statistics block, the task set and the training-pool selection with its
+# source_filter, comes from the base config, so the numbers are directly comparable with the previous audit.
+
+base: configs/analysis/token_divergence.yaml
+
+output_root: outputs/action_divergence
+# Saved visual (D_all) and state (D_vector_proper) distance matrices and statistics of the previous audit; read only.
+reuse_root: outputs/token_divergence
+
+stages: [audit, verify, actions, joint, conditional, cohort, temporal, plots]
+
+distance:
+  device: cpu
+
+actions:
+  # Policy inference horizon of the executed chunks (equals data.sampling.action_horizon).
+  horizon: 16
+  # Retained pairwise matrices (float32) for later fusion; every statistic is computed from float64.
+  matrices: [vector, vector_arm]
+  group_matrices: [inst, fwd]
+
+verify:
+  # Frames per task at which the previous joint statistics are recomputed from the saved matrices and compared.
+  frames: 4
+
+joint:
+  # Weights (visual, state, action) on the simplex with this spacing, plus the equal-weight point.
+  weight_step: 0.25
+  baseline: [0.5, 0.5, 0.0]
+  actions: [inst.vector, hist.vector, fwd.vector, inst.vector_arm, hist.vector_arm, fwd.vector_arm]
+
+conditional:
+  ks: [5, 10, 20]
+  bases: [visual, state, vs]
+  actions: [inst.vector, hist.vector, fwd.vector]
+  # Equal-count bins of the neighbour-pair base distance used to standardise the comparison.
+  bins: 5
+  # (neighbourhood size, neighbours kept) for the action re-ranking test.
+  local: [[10, 3], [20, 5]]
+
+cohort:
+  # Fixed cohorts: episodes still active at the end frame, followed over every frame up to it.
+  end_frames: [112, 208, 304]
+
+temporal:
+  # Headline channels whose onsets are compared; adjusted over channels and timesteps together.
+  # AUROC an onset must reach (besides significance) to count as useful discrimination.
+  useful_auroc: 0.6
+  fps: 20
+
+plots:
+  kinds: [auroc, relative, noise_floor, heatmaps, groups, joint, increment, conditional, population, reproducibility, trajectories]
+  trajectory_events: 2
