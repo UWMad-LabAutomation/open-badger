@@ -74,6 +74,7 @@ class ValueCritic(Model):
         return nn.functional.cross_entropy(logits.float(), targets, reduction="none")
 
     def compute_metrics(self, batch: Any, outputs: Any) -> dict[str, float]:
+        """Return-bin accuracy, bin errors, expected-return MAE and success mass of a batch."""
         logits = outputs["logits"].float()
         targets = torch.as_tensor(batch[self.target_key], device=logits.device).reshape(-1)
         predicted = logits.argmax(dim=-1)
@@ -111,6 +112,7 @@ class ValueCritic(Model):
         return "value_head.safetensors"
 
     def optimizer_parameter_groups(self) -> list[dict[str, Any]]:
+        """Trainable parameters grouped by module, each with its own learning rate."""
         optimizer_config = (
             (self.config.get("finetuning", {}) or {}).get("optimizer", {}) or {}
         )
@@ -136,6 +138,7 @@ class ValueCritic(Model):
         artifact_name: str,
         tensors: Mapping[str, torch.Tensor],
     ) -> None:
+        """Load the trainable tensors of a checkpoint written by this critic's strategy."""
         expected_name, expected = self.training_checkpoint_artifact()
         if artifact_name != expected_name:
             raise ValueError(

@@ -8,6 +8,8 @@ from torch.nn import functional as F
 
 
 class Attention(nn.Module):
+    """Multi-head attention with an optional key mask, used for both self- and cross-attention."""
+
     def __init__(self, width: int, heads: int) -> None:
         super().__init__()
         if width % heads:
@@ -21,6 +23,7 @@ class Attention(nn.Module):
     def forward(
         self, x: torch.Tensor, context: torch.Tensor, keep: torch.Tensor | None = None
     ) -> torch.Tensor:
+        """Attend from ``x`` to ``context``; ``keep`` marks the keys that may be attended to."""
         batch, queries, width = x.shape
 
         def split(t: torch.Tensor) -> torch.Tensor:
@@ -34,6 +37,8 @@ class Attention(nn.Module):
 
 
 class SwiGLU(nn.Module):
+    """Gated feed-forward layer ``down(silu(gate(x)) * up(x))``."""
+
     def __init__(self, width: int, hidden: int) -> None:
         super().__init__()
         self.gate = nn.Linear(width, hidden, bias=False)
@@ -41,6 +46,7 @@ class SwiGLU(nn.Module):
         self.down = nn.Linear(hidden, width, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply the gated feed-forward layer."""
         return self.down(F.silu(self.gate(x)) * self.up(x))
 
 
@@ -59,6 +65,7 @@ class Block(nn.Module):
         self.dropout = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor, visual: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
+        """Self-attention, cross-attention to the visual tokens and feed-forward, each pre-normalized and residual."""
         h = self.self_norm(x)
         x = x + self.dropout(self.self_attn(h, h, keep))
         x = x + self.dropout(self.cross_attn(self.cross_norm(x), self.context_norm(visual)))
@@ -66,4 +73,5 @@ class Block(nn.Module):
 
 
 def parameter_table(*shape: int) -> nn.Parameter:
+    """Learned parameter of ``shape`` initialized from N(0, 0.02^2)."""
     return nn.Parameter(torch.randn(*shape) * 0.02)

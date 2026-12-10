@@ -88,6 +88,7 @@ def collect(model: torch.nn.Module, datasets: list[Any], loader: Mapping[str, An
     return out
 
 def summarize(P: Mapping[str, np.ndarray], mask: np.ndarray, support: float) -> dict[str, float] | None:
+    """Unweighted value metrics over the anchors in ``mask``, or ``None`` when it is empty."""
     n = int(mask.sum())
     if n == 0:
         return None
@@ -103,11 +104,13 @@ def summarize(P: Mapping[str, np.ndarray], mask: np.ndarray, support: float) -> 
     }
 
 def subset_masks(P: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Anchor masks of every subset: all, autonomous, human, autonomous success and autonomous failure."""
     auto = P["autonomous"]
     return {"all": np.ones(len(auto), bool), "autonomous": auto, "human": ~auto,
             "autonomous_success": auto & P["success"], "autonomous_failure": auto & ~P["success"]}
 
 def tables(P: Mapping[str, np.ndarray], tasks: list[str], support: float, split: str) -> dict[str, list[dict[str, Any]]]:
+    """Overall, per-task, per-timestep and per-task-timestep metric rows of every subset."""
     masks = subset_masks(P)
     out: dict[str, list[dict[str, Any]]] = {"overall": [], "per_task": [], "per_timestep": [], "per_task_timestep": []}
     for subset, mask in masks.items():
@@ -169,6 +172,7 @@ def generalization_gap(held: Mapping[str, list[dict[str, Any]]], train: Mapping[
     return rows
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parser of ``scripts/evaluate_value_critic.py``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True, help="Training config of the critic.")
     parser.add_argument("--data-config", type=Path)
@@ -186,6 +190,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 def main(argv: list[str] | None = None) -> None:
+    """Evaluate a value critic checkpoint unweighted on a split and write its report."""
     args = parse_args(argv)
     options = ["--config", str(args.config)] + (["--data-config", str(args.data_config)] if args.data_config else [])
     options += ["--all-sources"] if args.all_sources else []

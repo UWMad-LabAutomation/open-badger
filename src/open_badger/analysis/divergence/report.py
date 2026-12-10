@@ -36,6 +36,7 @@ SUMMARY_COLUMNS = ("n_eligible", "n_significant", "fraction_significant", "first
 
 
 def alpha_index(alphas: list[float], alpha: float) -> int:
+    """Index of the joint weight nearest ``alpha``."""
     return int(np.argmin(np.abs(np.asarray(alphas) - alpha)))
 
 
@@ -45,6 +46,7 @@ def _value(series, key: str, t: int, k: int) -> float:
 
 
 def attrition_table(setup) -> pd.DataFrame:
+    """Active episodes of each group at every timestep of every task."""
     rows = []
     for plan in setup.plans:
         for frame in plan.timesteps:
@@ -59,10 +61,12 @@ def attrition_table(setup) -> pd.DataFrame:
 
 
 def speed_table(setup) -> pd.DataFrame:
+    """Episode-length statistics of every task and group."""
     return pd.DataFrame([{"task": p.task, "group": g, **v} for p in setup.plans for g, v in speed_summary(p).items()])
 
 
 def distribution_table(setup, name: str) -> pd.DataFrame:
+    """Mean and spread of the HH, SS, FF, HS, HF and SF distances of one set over time."""
     view = setup.view(name)
     alphas = [float(a) for a in setup.config["joint"]["alphas"]]
     rows = []
@@ -82,6 +86,7 @@ def distribution_table(setup, name: str) -> pd.DataFrame:
 
 
 def summary_table(setup) -> pd.DataFrame:
+    """Temporal summary columns of the primary and reference joint channel per set, task and channel family."""
     rows = []
     for name in SETS:
         directory = setup.output / name
@@ -104,6 +109,7 @@ def _read(path: Path) -> pd.DataFrame:
 
 
 def reproducibility_table(setup) -> pd.DataFrame:
+    """Agreement of the relative divergence between random split halves, per set, task and family."""
     alphas = [float(a) for a in setup.config["joint"]["alphas"]]
     rows = []
     for name in SETS:
@@ -155,6 +161,7 @@ def _grid(plt, count: int, columns: int = 4, height: float = 2.3):
 
 
 def plot_attrition(setup, attrition: pd.DataFrame, path: Path, dpi: int) -> Path:
+    """Active episodes of each group over time, one panel per task."""
     plt = pyplot()
     fig, axes = _grid(plt, len(setup.plans))
     for ax, plan in zip(axes, setup.plans, strict=False):
@@ -170,6 +177,7 @@ def plot_attrition(setup, attrition: pd.DataFrame, path: Path, dpi: int) -> Path
 
 
 def plot_speed(setup, path: Path, dpi: int) -> Path:
+    """Labeled lengths of each group, per task."""
     plt = pyplot()
     fig, ax = plt.subplots(figsize=(1.1 * len(setup.plans) + 2, 4))
     positions, labels = [], []
@@ -188,6 +196,7 @@ def plot_speed(setup, path: Path, dpi: int) -> Path:
 
 
 def plot_distributions(setup, table: pd.DataFrame, family: str, path: Path, dpi: int) -> Path | None:
+    """The six distance distributions over time for one channel family."""
     part = table[table["family"] == family]
     if part.empty:
         return None
@@ -207,6 +216,7 @@ def plot_distributions(setup, table: pd.DataFrame, family: str, path: Path, dpi:
 
 
 def plot_reference(setup, name: str, family: str, path: Path, dpi: int) -> Path | None:
+    """Primary and human-referenced relative divergence over time."""
     view = setup.view(name)
     k = alpha_index([float(a) for a in setup.config["joint"]["alphas"]], FAMILIES[family])
     plt = pyplot()
@@ -235,6 +245,7 @@ def plot_reference(setup, name: str, family: str, path: Path, dpi: int) -> Path 
 
 
 def plot_auroc(setup, name: str, family: str, path: Path, dpi: int) -> Path | None:
+    """Primary and human-referenced AUROC over time."""
     view = setup.view(name)
     k = alpha_index([float(a) for a in setup.config["joint"]["alphas"]], FAMILIES[family])
     plt = pyplot()
@@ -259,6 +270,7 @@ def plot_auroc(setup, name: str, family: str, path: Path, dpi: int) -> Path | No
 
 
 def plot_consolidated(setup, name: str, path: Path, dpi: int) -> Path | None:
+    """Primary and human-referenced relative divergence of every task, visual and state, in one figure."""
     view = setup.view(name)
     alphas = [float(a) for a in setup.config["joint"]["alphas"]]
     plt = pyplot()
@@ -293,6 +305,7 @@ def plot_consolidated(setup, name: str, path: Path, dpi: int) -> Path | None:
 
 
 def md_table(table: pd.DataFrame, floats: str = "{:.3f}") -> str:
+    """A data frame as a Markdown table."""
     if table.empty:
         return "_no rows_"
 
@@ -307,6 +320,7 @@ def md_table(table: pd.DataFrame, floats: str = "{:.3f}") -> str:
 
 
 def make_report(setup) -> None:
+    """Write the report tables, figures and ``REPORT.md``."""
     out = setup.output / "report"
     tables, plots = out / "tables", out / "plots"
     dpi = int(setup.config["plots"]["dpi"])
@@ -338,6 +352,7 @@ def make_report(setup) -> None:
 
 
 def compose(setup, attrition, speed, summary, repro, verified, written, out: Path) -> str:
+    """Markdown text of the report."""
     counts = {g: sum(p.groups.count(g) for p in setup.plans) for g in GROUPS}
     train = {g: sum(len([i for i in p.members((g,), True)]) for p in setup.plans) for g in GROUPS}
     options = setup.options

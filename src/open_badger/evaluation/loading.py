@@ -79,6 +79,7 @@ def swapped(batch: Mapping[str, Any], pool: ActionPool) -> dict[str, Any]:
 
 
 def loader_options(data_config: Mapping[str, Any], batch_size: int | None, workers: int | None) -> dict[str, Any]:
+    """Evaluation loader settings: the data config's loader, unshuffled, with optional batch size and workers."""
     loader = {**(data_config.get("loader", {}) or {}), "shuffle": False, "persistent_workers": False, "drop_last": False}
     if batch_size is not None:
         loader["batch_size"] = batch_size

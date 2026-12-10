@@ -133,6 +133,7 @@ class Setup:
         self.stat_seed = self.options.seed
 
     def resolve(self, path: str | Path) -> Path:
+        """``path`` relative to the repository root unless it is absolute."""
         path = Path(path)
         return path if path.is_absolute() else self.root / path
 
@@ -150,6 +151,7 @@ class Setup:
         return label, tasks
 
     def open_cache(self) -> LatentCache:
+        """The latent cache, checked against the job's sampling settings."""
         cache = LatentCache(self.cache_dir)
         sampling = self.data_config.get("sampling", {}) or {}
         fps = float(json.loads((self.dataset_root / "meta/info.json").read_text())["fps"])
@@ -167,12 +169,15 @@ class Setup:
     # -- per-task context --
 
     def keys(self, plan: TaskPlan) -> torch.Tensor:
+        """Permutation keys of a task, shared by every timestep."""
         return permutation_keys(seed_for(self.stat_seed, "keys", plan.task), self.options.permutations, len(plan.episodes))
 
     def halves(self, plan: TaskPlan) -> np.ndarray:
+        """Outcome-stratified split-half assignments of a task's episodes."""
         return task_half_assignment(np.array(plan.success), self.options.halves, seed_for(self.stat_seed, "task-halves", plan.task))
 
     def scenes(self, plan: TaskPlan) -> np.ndarray | None:
+        """Scene id of each episode under ``scene_key``, or ``None`` when scenes are not used."""
         key = self.options.scene_key
         if not key:
             return None
@@ -180,9 +185,11 @@ class Setup:
         return np.array([":".join(str(self.records[e][p]) for p in parts) for e in plan.episodes])
 
     def success(self, plan: TaskPlan, frame: int) -> np.ndarray:
+        """Outcomes of the episodes active at ``frame``."""
         return np.array([plan.success[i] for i in plan.active(frame)], dtype=bool)
 
     def meta_arrays(self, plan: TaskPlan, frame: int, success: np.ndarray) -> dict[str, Any]:
+        """Episode ids, outcomes and lengths saved next to the statistics of a timestep."""
         positions = plan.active(frame)
         return {
             "episodes": np.array([plan.episodes[i] for i in positions], dtype=np.int64),
@@ -194,6 +201,7 @@ class Setup:
         }
 
     def check_fresh(self, store: StatStore, plan: TaskPlan, frame: int) -> bool:
+        """Whether statistics for ``frame`` are saved; raises if they were computed for other episodes."""
         if not store.has(plan.task, frame):
             return False
         expected = [plan.episodes[i] for i in plan.active(frame)]
@@ -249,6 +257,7 @@ def long_table(series, names: list[str], prefix: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 def write_temporal_tables(setup: Setup) -> None:
+    """Onset, persistence and recovery tables of every token, state and joint channel."""
     out = setup.output / "temporal"
     out.mkdir(parents=True, exist_ok=True)
     token_rows = setup.geometry.table()
@@ -299,6 +308,7 @@ def write_temporal_tables(setup: Setup) -> None:
 
 
 def load_config(path: Path) -> dict[str, Any]:
+    """Analysis settings from a YAML file."""
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
@@ -319,6 +329,7 @@ class SetContext:
     scenes_h: np.ndarray
 
     def seed(self, setup: PopulationSetup, *parts: Any) -> int:
+        """Seed of one statistic of this set (the ``train`` set keeps the six-task audit's seeds)."""
         return seed_for(setup.stat_seed, *(parts if self.name == "train" else ("all", *parts)))
 
 
@@ -357,12 +368,15 @@ class PopulationSetup(Setup):
         self.matrices_state = StatStore(self.output / "matrices" / "state")
 
     def frames(self, plan: PopulationPlan) -> list[int]:
+        """Timesteps of a task to compute, optionally restricted by ``--frames``."""
         return [t for t in plan.timesteps if self.only_frames is None or t in self.only_frames]
 
     def store(self, set_name: str, kind: str) -> StatStore:
+        """Statistics store of one set and channel kind."""
         return StatStore(self.output / set_name / kind)
 
     def contexts(self, plan: PopulationPlan) -> list[SetContext]:
+        """The ``all`` and ``train`` sets of a task with their rows, keys and halves."""
         out = []
         for name in SETS:
             train = name == "train"
@@ -378,6 +392,7 @@ class PopulationSetup(Setup):
         return out
 
     def view(self, set_name: str) -> SetView:
+        """The setup seen through one set, so the per-set stages and plots can reuse it."""
         return SetView(self, set_name)
 
 
@@ -396,6 +411,7 @@ class SetView:
 
 
 def subplan(plan: PopulationPlan, rows: list[int]) -> PopulationPlan:
+    """The plan restricted to ``rows``."""
     pick = lambda values: tuple(values[i] for i in rows)  # noqa: E731
     return replace(plan, episodes=pick(plan.episodes), lengths=pick(plan.lengths), success=pick(plan.success),
                    groups=pick(plan.groups), in_train=pick(plan.in_train), layouts=pick(plan.layouts))
@@ -416,10 +432,12 @@ class SetFrame:
 
     @property
     def name(self) -> str:
+        """Name of the set."""
         return self.context.name
 
 
 def frame_sets(setup: PopulationSetup, plan: PopulationPlan, frame: int, contexts: list[SetContext]) -> list[SetFrame]:
+    """Each set's active rollouts and humans at ``frame``."""
     row_of = {p: i for i, p in enumerate(plan.active(frame))}
     out = []
     for c in contexts:
@@ -433,6 +451,7 @@ def frame_sets(setup: PopulationSetup, plan: PopulationPlan, frame: int, context
 
 
 def meta_arrays(plan: PopulationPlan, frame: int, sf: SetFrame) -> dict[str, np.ndarray]:
+    """Episode ids, outcomes and population counts saved next to one set's statistics."""
     c = sf.context
     return {
         "episodes": np.array([plan.episodes[c.rollouts[j]] for j in sf.cols], dtype=np.int64), "success": sf.success,
@@ -444,6 +463,7 @@ def meta_arrays(plan: PopulationPlan, frame: int, sf: SetFrame) -> dict[str, np.
 
 
 def is_fresh(store: StatStore, task: str, frame: int, expected: dict[str, np.ndarray]) -> bool:
+    """Whether saved statistics exist for exactly the ``expected`` episodes."""
     if not store.has(task, frame):
         return False
     saved = store.load(task, frame)
@@ -490,6 +510,7 @@ class Analyzers:
                 self.hh[sf.name].append(human_pair_statistics(d[:, h][:, :, h]))
 
     def arrays(self, plan: PopulationPlan, frame: int, undefined: np.ndarray | None = None) -> dict[str, dict[str, np.ndarray]]:
+        """Primary, reference and human-pair statistics of every set at ``frame``."""
         out: dict[str, dict[str, np.ndarray]] = {}
         for sf in self.sets:
             arrays = meta_arrays(plan, frame, sf)
@@ -516,6 +537,7 @@ class Analyzers:
 
 def visual_frame(setup: PopulationSetup, plan: PopulationPlan, frame: int, stack: torch.Tensor, contexts: list[SetContext],
                  device: torch.device, method: str, timings: dict[str, float] | None = None):
+    """Token distances of one timestep and the statistics of every set."""
     sets = frame_sets(setup, plan, frame, contexts)
     x = stack.to(device)
     n, k_total, _ = x.shape
@@ -555,11 +577,13 @@ def visual_frame(setup: PopulationSetup, plan: PopulationPlan, frame: int, stack
 
 
 def visual_method(setup: PopulationSetup) -> str:
+    """Distance method of the visual stage (``auto`` means ``cdist``)."""
     method = setup.config["distance"]["method"]
     return "cdist" if method == "auto" else method
 
 
 def run_visual(setup: PopulationSetup, device: torch.device) -> None:
+    """Per-token statistics of every task and timestep not saved yet."""
     cache = setup.open_cache()
     method = visual_method(setup)
     stores = {s: setup.store(s, "visual") for s in SETS}
@@ -600,6 +624,7 @@ def run_visual(setup: PopulationSetup, device: torch.device) -> None:
 
 
 def run_state(setup: PopulationSetup, device: torch.device) -> None:
+    """Robot-state statistics of every task and timestep, with training-set scales."""
     deltas = [int(d) for d in setup.config["state"]["deltas"]]
     channels = StateChannels(deltas)
     names = channels.names
@@ -645,6 +670,7 @@ def run_state(setup: PopulationSetup, device: torch.device) -> None:
 
 
 def run_joint(setup: PopulationSetup, device: torch.device) -> None:
+    """Joint visual and state statistics for every weight ``alpha``."""
     alphas = [float(a) for a in setup.config["joint"]["alphas"]]
     stores = {s: setup.store(s, "joint") for s in SETS}
     for plan in setup.plans:
@@ -684,6 +710,7 @@ def run_joint(setup: PopulationSetup, device: torch.device) -> None:
 
 
 def run_cohort(setup: PopulationSetup, device: torch.device) -> None:
+    """Statistics of the rollouts still active at each end frame, over every frame up to it."""
     ends = [int(e) for e in setup.config["cohort"]["end_frames"]]
     names = ["visual", "state", "joint"]
     write_json(setup.output / "cohort" / "channels.json", {"end_frames": ends, "channels": names})
@@ -725,6 +752,7 @@ def run_cohort(setup: PopulationSetup, device: torch.device) -> None:
 
 
 def compare_previous(setup: PopulationSetup, previous: Path, kind: str, task: str, frame: int, prefix: str = "") -> dict[str, float] | None:
+    """Largest relative difference between the ``train`` set and the six-task audit at one timestep."""
     old_store, new_store = StatStore(previous / kind), setup.store("train", kind)
     if not (old_store.has(task, frame) and new_store.has(task, frame)):
         return None
@@ -748,6 +776,7 @@ def compare_previous(setup: PopulationSetup, previous: Path, kind: str, task: st
 
 
 def run_verify(setup: PopulationSetup, device: torch.device) -> None:
+    """Check that the ``train`` set reproduces the six-task audit and write ``verify.json``."""
     previous = setup.resolve(setup.config.get("previous_root", "outputs/token_divergence"))
     failures: list[str] = []
     report: dict[str, Any] = {"tasks": {}}
@@ -786,6 +815,7 @@ def run_verify(setup: PopulationSetup, device: torch.device) -> None:
 
 
 def run_benchmark(setup: PopulationSetup, device: torch.device, args: argparse.Namespace) -> None:
+    """Time one timestep of the visual stage and write ``benchmark.json``."""
     plan = setup.plans[0]
     contexts = setup.contexts(plan)
     cache = setup.open_cache()
@@ -828,6 +858,7 @@ def run_benchmark(setup: PopulationSetup, device: torch.device, args: argparse.N
 
 
 def run_temporal(setup: PopulationSetup) -> None:
+    """Temporal tables of every set."""
     for name in SETS:
         view = setup.view(name)
         print(f"-- set {name}: S vs F", flush=True)
@@ -835,6 +866,7 @@ def run_temporal(setup: PopulationSetup) -> None:
 
 
 def run_reference(setup: PopulationSetup) -> None:
+    """Human-referenced temporal tables and human-pair distances of every set."""
     import pandas as pd
 
     state_names = list(StateChannels([int(d) for d in setup.config["state"]["deltas"]]).names)
@@ -877,6 +909,7 @@ def run_reference(setup: PopulationSetup) -> None:
 
 
 def run_plots(setup: PopulationSetup, args: argparse.Namespace) -> None:
+    """Figures of every set."""
     from open_badger.analysis.divergence.plots import make_all_plots
 
     for name in SETS:
@@ -885,6 +918,7 @@ def run_plots(setup: PopulationSetup, args: argparse.Namespace) -> None:
 
 
 def run_report(setup: PopulationSetup) -> None:
+    """The consolidated report."""
     from open_badger.analysis.divergence.report import make_report
 
     make_report(setup)
@@ -894,6 +928,7 @@ def run_report(setup: PopulationSetup) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Parser of ``scripts/analyze_all_episode_divergence.py``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/analysis/divergence.yaml")
     parser.add_argument("--stage", nargs="+", choices=(*STAGES, "all"), help="Stages to run (default: the config's stages).")
@@ -909,6 +944,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the selected stages of the outcome divergence analysis."""
     args = build_parser().parse_args(argv)
     config = load_config(args.config)
     if args.device:

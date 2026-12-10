@@ -14,6 +14,7 @@ from open_badger.data.returns import OUTCOMES_RELATIVE_PATH
 
 
 def main() -> None:
+    """Write ``meta/episode_outcomes.json`` from a simulator results file."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, required=True, help="LeRobot dataset root.")
     parser.add_argument(

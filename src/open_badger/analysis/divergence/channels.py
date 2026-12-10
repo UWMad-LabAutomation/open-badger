@@ -26,12 +26,14 @@ LAYOUT_MODES = ("layout", "layout_style")
 
 
 def seed_for(*parts: Any) -> int:
+    """Deterministic 63-bit seed from any sequence of parts."""
     digest = hashlib.sha256(":".join(str(p) for p in parts).encode()).digest()
     return int.from_bytes(digest[:8], "big") % (2**63)
 
 
 @dataclass(frozen=True)
 class AnalysisOptions:
+    """Bootstrap, permutation, kNN, split-half and scene settings of the divergence statistics."""
     bootstrap: int = 200
     permutations: int = 1000
     knn_permutations: int = 200
@@ -50,6 +52,7 @@ class AnalysisOptions:
 
     @classmethod
     def from_mapping(cls, config: Mapping[str, Any]) -> AnalysisOptions:
+        """Settings from the ``statistics`` block of the analysis config."""
         stats = config.get("statistics", {}) or {}
         built = cls(
             bootstrap=int(stats.get("bootstrap", cls.bootstrap)),
@@ -116,6 +119,7 @@ def _binary(success_masks: torch.Tensor, failure_masks: torch.Tensor) -> LabelSe
 
 
 def permutation_keys(seed: int, permutations: int, episodes: int) -> torch.Tensor:
+    """Uniform keys ``[permutations, episodes]`` whose ranks define the outcome-label permutations."""
     generator = torch.Generator().manual_seed(seed)
     return torch.rand((permutations, episodes), generator=generator, dtype=torch.float64)
 
@@ -360,6 +364,7 @@ class ChannelAnalyzer:
         self._maxima[name] = value if name not in self._maxima else torch.maximum(self._maxima[name], value)
 
     def finish(self) -> dict[str, np.ndarray]:
+        """Every accumulated statistic as float64 arrays, including the permutation maxima."""
         for name, value in self._maxima.items():
             self.outputs[name] = value.detach().cpu().numpy().astype(np.float64)
         return self.outputs

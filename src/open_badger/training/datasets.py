@@ -35,6 +35,7 @@ def apply_gradient_checkpointing_override(
     model_config: dict[str, Any],
     enabled: bool | None,
 ) -> None:
+    """Set ``gradient_checkpointing`` of the selected strategy from the CLI flag, when given."""
     if enabled is None:
         return
     finetuning = dict(model_config.get("finetuning", {}) or {})
@@ -269,6 +270,7 @@ def split_validation(
     return groups
 
 def apply_loader_overrides(args: argparse.Namespace, data_config: dict[str, Any]) -> None:
+    """Apply ``--batch-size`` and ``--num-workers`` to the data config's loader settings."""
     if args.batch_size is not None:
         if args.batch_size < 1:
             raise ValueError("--batch-size must be positive.")
@@ -284,5 +286,6 @@ def apply_loader_overrides(args: argparse.Namespace, data_config: dict[str, Any]
             loader_config["persistent_workers"] = False
 
 def selected_episodes(data_config: Mapping[str, Any]) -> list[int] | None:
+    """Sorted episode ids of ``data.source.episodes``, or ``None`` for every episode."""
     episodes = (data_config.get("source", {}) or {}).get("episodes")
     return None if episodes is None else sorted({int(episode) for episode in episodes})

@@ -79,6 +79,7 @@ def ensure_quantile_stats(
 
 
 def main() -> None:
+    """Open a dataset from Hugging Face or disk and ensure its quantile statistics."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--backend",

@@ -51,6 +51,7 @@ def _count_panel(ax, observations: pd.DataFrame) -> None:
 
 
 def representative_frames(timesteps: pd.DataFrame, count: int = 4) -> list[int]:
+    """Up to ``count`` suitable timesteps spread over the episode."""
     suitable = timesteps[timesteps["suitable"] == 1.0]["timestep"].to_list()
     if not suitable:
         return []
@@ -59,6 +60,7 @@ def representative_frames(timesteps: pd.DataFrame, count: int = 4) -> list[int]:
 
 
 def plot_heatmaps(store: DistanceStore, task: str, frames: Sequence[int], path: Path, dpi: int) -> Path | None:
+    """Distance matrices at ``frames``, successes first."""
     plt = pyplot()
     if not frames:
         return None
@@ -79,6 +81,7 @@ def plot_heatmaps(store: DistanceStore, task: str, frames: Sequence[int], path: 
 
 
 def plot_distance_distributions(timesteps: pd.DataFrame, path: Path, dpi: int) -> Path:
+    """Success-success, failure-failure and success-failure distances over time."""
     plt = pyplot()
     fig, (ax, counts) = _counts_axes(plt)
     colors = {"success_success": SUCCESS_COLOR, "failure_failure": FAILURE_COLOR, "success_failure": "#555555"}
@@ -99,6 +102,7 @@ def plot_distance_distributions(timesteps: pd.DataFrame, path: Path, dpi: int) -
 
 
 def plot_neighbor_fraction(observations: pd.DataFrame, k: int, min_n: int, path: Path, dpi: int) -> Path:
+    """Success fraction of the ``k`` nearest neighbors over time, by query outcome."""
     plt = pyplot()
     fig, (ax, counts) = _counts_axes(plt)
     for outcome in (True, False):
@@ -114,6 +118,7 @@ def plot_neighbor_fraction(observations: pd.DataFrame, k: int, min_n: int, path:
 
 
 def plot_entropy(observations: pd.DataFrame, k: int, min_n: int, path: Path, dpi: int) -> Path:
+    """Outcome entropy of the ``k`` nearest neighbors over time, by query outcome."""
     plt = pyplot()
     fig, (ax, counts) = _counts_axes(plt)
     for outcome in (True, False):
@@ -127,6 +132,7 @@ def plot_entropy(observations: pd.DataFrame, k: int, min_n: int, path: Path, dpi
 
 
 def plot_separability(timesteps: pd.DataFrame, config: MetricConfig, path: Path, dpi: int) -> Path:
+    """kNN AUROC, balanced accuracy and separation AUROC over time."""
     plt = pyplot()
     fig, (ax, counts) = _counts_axes(plt)
     k, sk = config.headline_k, config.separation_k
@@ -157,6 +163,7 @@ def plot_separability(timesteps: pd.DataFrame, config: MetricConfig, path: Path,
 
 
 def plot_population(timesteps: pd.DataFrame, path: Path, dpi: int) -> Path:
+    """Active successful and failed episodes and their share over time."""
     plt = pyplot()
     fig, (ax, share) = plt.subplots(2, 1, figsize=(9, 5.2), sharex=True, gridspec_kw={"height_ratios": [3, 1.4]})
     ax.plot(timesteps["timestep"], timesteps["n_success"], color=SUCCESS_COLOR, label="active successful")
@@ -172,6 +179,7 @@ def plot_population(timesteps: pd.DataFrame, path: Path, dpi: int) -> Path:
 
 
 def plot_separation(observations: pd.DataFrame, k: int, min_n: int, path: Path, dpi: int) -> Path:
+    """Signed separation over time, by query outcome."""
     plt = pyplot()
     fig, (ax, counts) = _counts_axes(plt)
     for outcome in (True, False):
@@ -187,6 +195,7 @@ def plot_separation(observations: pd.DataFrame, k: int, min_n: int, path: Path, 
 
 
 def plot_episode_traces(observations: pd.DataFrame, config: MetricConfig, path: Path, dpi: int) -> Path:
+    """Per-episode traces of the neighbor fractions, entropy, nearest distances and separation."""
     plt = pyplot()
     k, sk = config.headline_k, config.separation_k
     panels = [
@@ -213,6 +222,7 @@ def plot_episode_traces(observations: pd.DataFrame, config: MetricConfig, path: 
 
 
 def plot_divergence(episodes: pd.DataFrame, stride: int, path: Path, dpi: int) -> Path:
+    """Distribution of candidate divergence and recovery frames, by outcome."""
     plt = pyplot()
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
     for outcome in (False, True):
@@ -236,6 +246,7 @@ def plot_divergence(episodes: pd.DataFrame, stride: int, path: Path, dpi: int) -
 
 
 def plot_same_vs_opposite(observations: pd.DataFrame, min_n: int, path: Path, dpi: int) -> Path:
+    """Nearest same-outcome against nearest opposite-outcome distance."""
     plt = pyplot()
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.4), sharey=True)
     for ax, outcome in zip(axes, (True, False)):
@@ -251,6 +262,7 @@ def plot_same_vs_opposite(observations: pd.DataFrame, min_n: int, path: Path, dp
 
 
 def plot_macro(timesteps: dict[str, pd.DataFrame], macro: pd.DataFrame, config: MetricConfig, path: Path, dpi: int) -> Path:
+    """Separation AUROC of every task and the macro mean over time."""
     plt = pyplot()
     column = f"separation_auroc_k{config.separation_k}"
     fig, (ax, counts) = _counts_axes(plt, height=4.2)
@@ -281,6 +293,7 @@ def task_plots(
     min_n: int = 3,
     heatmap_frames: int = 4,
 ) -> dict[str, Path]:
+    """Every per-task figure; returns their paths."""
     k, sk = config.headline_k, config.separation_k
     stride = int(np.diff(timesteps["timestep"]).min()) if len(timesteps) > 1 else 16
     paths = {

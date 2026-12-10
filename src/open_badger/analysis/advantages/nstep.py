@@ -103,6 +103,7 @@ def phase_weights(phase: np.ndarray, weights: Mapping[str, float] | None = None)
 
 
 def anchor_count(length: int, anchor_stride: int) -> int:
+    """Number of anchors of an episode with ``length`` labeled frames."""
     return len(range(0, length, anchor_stride))
 
 
@@ -135,6 +136,7 @@ class ChunkPool:
         return int(others[self.rng.integers(len(others))]) if len(others) else None
 
     def any_frame(self, tasks: Sequence[int], episodes: Sequence[int]) -> np.ndarray:
+        """One recorded chunk per anchor, drawn uniformly from other episodes of the same task."""
         picks = []
         for task, episode in zip(tasks, episodes):
             pool = self.by_task[int(task)]
@@ -143,6 +145,7 @@ class ChunkPool:
         return np.array(picks, dtype=np.int64)
 
     def frame_matched(self, tasks: Sequence[int], frames: Sequence[int], episodes: Sequence[int]) -> np.ndarray:
+        """One recorded chunk per anchor, from other episodes of the same task at the nearest anchor frame."""
         picks = []
         for task, frame, episode in zip(tasks, frames, episodes):
             key = (int(task), int(frame))

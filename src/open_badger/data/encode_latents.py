@@ -35,6 +35,7 @@ from open_badger.models.vjepa import encode_clips, load_vjepa2_1_encoder
 
 
 def main() -> None:
+    """Encode every clip of the job's dataset into the latent cache, skipping episodes already written."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True, help="Training YAML of the predictive critic.")
     parser.add_argument("--data-config", type=Path)

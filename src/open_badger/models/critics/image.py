@@ -39,6 +39,7 @@ class ImageCritic(ValueCritic):
         raise NotImplementedError(f"{type(self).__name__} must implement encode().")
 
     def build_network(self) -> None:
+        """Load the encoder, apply the strategy's freezing and build the value head."""
         data_config = self.config.get("data", {}) or {}
         value_config = self.config.get("value", {}) or {}
         input_config = self.config.get("input", {}) or {}
@@ -82,6 +83,7 @@ class ImageCritic(ValueCritic):
 
     @property
     def preprocessor_handles_device(self) -> bool:
+        """``preprocess_batch`` already moves tensors to the model device."""
         return True
 
     def preprocess_batch(self, batch: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -105,6 +107,7 @@ class ImageCritic(ValueCritic):
         return {"pixel_values": torch.stack(cameras, dim=1).to(self.dtype)}
 
     def forward(self, inputs: Mapping[str, Any], **kwargs: Any) -> dict[str, torch.Tensor]:
+        """Value logits ``[batch, num_bins]`` from ``pixel_values`` of shape ``[batch, cameras, 3, H, W]``."""
         pixels = inputs["pixel_values"] if isinstance(inputs, Mapping) else None
         if (
             not torch.is_tensor(pixels)
@@ -144,6 +147,7 @@ class DINOv2ImageCritic(ImageCritic):
     default_image_size = 224
 
     def load_encoder(self, checkpoint_config: Mapping[str, Any]) -> nn.Module:
+        """Pretrained DINOv2 backbone from the configured repo id or path."""
         from transformers import Dinov2Model
 
         checkpoint = checkpoint_config.get("repo_id") or checkpoint_config.get("path")
@@ -154,9 +158,11 @@ class DINOv2ImageCritic(ImageCritic):
         )
 
     def camera_feature_dim(self, encoder: nn.Module) -> int:
+        """Class token plus mean patch token: twice the hidden size."""
         return 2 * int(encoder.config.hidden_size)
 
     def encode(self, pixel_values: torch.Tensor) -> torch.Tensor:
+        """Class token concatenated with the mean patch token."""
         hidden = self.encoder(pixel_values=pixel_values).last_hidden_state
         return torch.cat([hidden[:, 0], hidden[:, 1:].mean(dim=1)], dim=-1)
 
@@ -173,13 +179,16 @@ class VJEPAImageCritic(ImageCritic):
     default_image_size = 384
 
     def load_encoder(self, checkpoint_config: Mapping[str, Any]) -> nn.Module:
+        """Frozen-weight V-JEPA 2.1 encoder (see ``open_badger.models.vjepa``)."""
         from open_badger.models.vjepa import load_vjepa2_1_encoder
 
         return load_vjepa2_1_encoder(checkpoint_config)
 
     def camera_feature_dim(self, encoder: nn.Module) -> int:
+        """Width of the encoder's patch tokens."""
         return int(encoder.embed_dim)
 
     def encode(self, pixel_values: torch.Tensor) -> torch.Tensor:
+        """Mean patch token of a one-frame clip."""
         tokens = self.encoder(pixel_values.unsqueeze(2))
         return tokens.mean(dim=1)

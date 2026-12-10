@@ -33,16 +33,19 @@ OUTCOME_FIELDS = (
 
 
 def read_episodes(task_root: Path) -> list[dict[str, Any]]:
+    """Episode records of a LeRobot v2.1 task directory."""
     lines = (task_root / "meta" / "episodes.jsonl").read_text().splitlines()
     return [json.loads(line) for line in lines]
 
 
 def is_contiguous(task_root: Path) -> bool:
+    """Whether the task's episode indices are 0..N-1 without gaps."""
     indices = [int(e["episode_index"]) for e in read_episodes(task_root)]
     return indices == list(range(len(indices)))
 
 
 def renumbered_stats(stats: dict[str, Any], episode: int, start: int, length: int) -> dict[str, Any]:
+    """Per-episode statistics with the frame and episode index entries renumbered."""
     def entry(low: float, high: float, mean: float, std: float) -> dict[str, list[float]]:
         return {"min": [low], "max": [high], "mean": [mean], "std": [std], "count": [length]}
 
@@ -154,6 +157,7 @@ def merge_outcomes(
 
 
 def write_outcomes(root: Path, outcomes: dict[int, dict[str, Any]]) -> Path:
+    """Write ``meta/episode_outcomes.json`` for the merged dataset."""
     path = root / OUTCOMES_RELATIVE_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"episodes": {str(i): r for i, r in sorted(outcomes.items())}}))
@@ -161,6 +165,7 @@ def write_outcomes(root: Path, outcomes: dict[int, dict[str, Any]]) -> Path:
 
 
 def codebase_version(root: Path) -> str:
+    """LeRobot codebase version of a dataset."""
     return json.loads((root / "meta" / "info.json").read_text())["codebase_version"]
 
 
@@ -192,6 +197,7 @@ def convert_task(task: str, lerobot_root: Path) -> tuple[dict[int, dict[str, Any
 
 
 def source_video(source_dir: Path, camera: str, index: int) -> Path:
+    """Path of one camera's video of one episode in a v2.1 dataset."""
     return source_dir / "videos" / f"chunk-{index // 1000:03d}" / camera / f"episode_{index:06d}.mp4"
 
 
@@ -295,6 +301,7 @@ def check_alignment(
 
 
 def verify(root: Path, outcomes: dict[int, dict[str, Any]], expected_frames: int) -> None:
+    """Check the merged dataset: format version, episode and frame counts, episode lengths and outcomes, and that frames decode."""
     from lerobot.datasets import LeRobotDataset
 
     dataset = LeRobotDataset("robocasa/atomic", root=root)
@@ -329,6 +336,7 @@ def verify(root: Path, outcomes: dict[int, dict[str, Any]], expected_frames: int
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Convert every RoboCasa task to LeRobot v3.0, merge them and write the outcomes."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, required=True, help="Directory holding <Task>/lerobot.")
     parser.add_argument("--output", type=Path, required=True, help="Merged v3.0 dataset to create.")

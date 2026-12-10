@@ -89,12 +89,15 @@ class DatasetMetadata:
 
     @property
     def action_feature(self) -> FeatureMetadata | None:
+        """The action feature, if any."""
         return next((feature for feature in self.features.values() if feature.kind == "action"), None)
 
     @property
     def state_feature(self) -> FeatureMetadata | None:
+        """The robot-state feature, if any."""
         return next((feature for feature in self.features.values() if feature.kind == "state"), None)
 
     @property
     def camera_keys(self) -> tuple[str, ...]:
+        """Names of the image features."""
         return tuple(feature.name for feature in self.features.values() if feature.kind == "image")

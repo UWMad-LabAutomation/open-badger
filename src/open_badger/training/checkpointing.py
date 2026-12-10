@@ -44,6 +44,7 @@ class TrainingCheckpointManager:
         self.identity = dict(identity)
 
     def save(self, model: nn.Module, optimizer: Optimizer, *, step: int) -> Path:
+        """Write a rolling checkpoint at ``step`` (weights, optimizer and RNG state, metadata) and prune old ones."""
         if step < 1:
             raise ValueError("Checkpoint step must be positive.")
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -175,6 +176,7 @@ class TrainingCheckpointManager:
         model: nn.Module,
         optimizer: Optimizer,
     ) -> int:
+        """Restore a checkpoint into ``model`` and ``optimizer`` after checking its identity; returns its metadata."""
         checkpoint_path = self._resolve_checkpoint(checkpoint)
         metadata = json.loads((checkpoint_path / "metadata.json").read_text(encoding="utf-8"))
         if metadata.get("format_version") != 1:
@@ -291,6 +293,7 @@ def prepare_checkpointing(
     num_samples: int,
     value_identity: Mapping[str, Any] | None = None,
 ) -> tuple[TrainingCheckpointManager, int, int]:
+    """Checkpoint manager, run identity and resume target of a training run."""
     model_training = model_config.get("training", {}) or {}
     checkpointing_config = dict(model_training.get("checkpointing", {}) or {})
     save_every_steps = int(checkpointing_config.get("save_every_steps", 1000))
@@ -408,6 +411,7 @@ class BestSnapshots:
         self.last_validation: dict[str, float] = {}
 
     def update(self, step: int, metrics: Mapping[str, float]) -> None:
+        """Record a validation and overwrite each snapshot whose metric improved; raises for an unknown metric."""
         self.last_validation = {name: float(value) for name, value in metrics.items()}
         for name, metric in self.tracked.items():
             if metric not in metrics:

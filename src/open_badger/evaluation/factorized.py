@@ -98,6 +98,7 @@ def _mean_by(values: np.ndarray, labels: np.ndarray, names: list[str]) -> dict[s
     return {name: float(values[labels == i].mean()) for i, name in enumerate(names) if (labels == i).any()}
 
 def duration_report(P: Mapping[str, np.ndarray], model: Any, tasks: list[str]) -> dict[str, Any]:
+    """Duration cross-entropy, accuracy and expected-duration error, overall and per task."""
     error = np.abs(-P["dur_return"] / model.duration_config.step_penalty - P["steps"])
     return {
         "cross_entropy": float(P["nll"].mean()),
@@ -108,6 +109,7 @@ def duration_report(P: Mapping[str, np.ndarray], model: Any, tasks: list[str]) -
     }
 
 def outcome_report(P: Mapping[str, np.ndarray], tasks: list[str]) -> dict[str, Any]:
+    """Failure AUROC, BCE, Brier score, accuracy and calibration, overall, per task and by episode progress."""
     failed = ~P["success"]
     logit = P["failure_logit"].astype(np.float64)
     bce = np.logaddexp(0.0, logit) - failed * logit
@@ -151,6 +153,7 @@ def outcome_report(P: Mapping[str, np.ndarray], tasks: list[str]) -> dict[str, A
 def reconstruction_report(
     P: Mapping[str, np.ndarray], model: Any, tasks: list[str], penalties: list[float]
 ) -> dict[str, Any]:
+    """Return error of the reconstructed Q at each failure penalty, probability-weighted and hard."""
     step = model.duration_config.step_penalty
     width = model.return_bucket_width()
     dur, p = torch.as_tensor(P["dur_return"]), torch.as_tensor(P["p_fail"])
@@ -213,6 +216,7 @@ def advantage_report(
     anchor_stride: int,
     near_zero: float,
 ) -> dict[str, Any]:
+    """Monte Carlo, Q-minus-V and n-step advantage summaries at each failure penalty: overall, by outcome and per task."""
     step = model.duration_config.step_penalty
     report: dict[str, Any] = {}
     for penalty in penalties:
@@ -243,6 +247,7 @@ def advantage_report(
     return report
 
 def flatten(prefix: str, value: Any, out: dict[str, float]) -> dict[str, float]:
+    """Flatten a nested report into ``prefix/key`` scalar entries."""
     if isinstance(value, Mapping):
         for key, item in value.items():
             flatten(f"{prefix}/{key}", item, out)
@@ -257,6 +262,7 @@ def scalar_metrics(report: Mapping[str, Any], primary: float) -> dict[str, float
     return {k: v for k, v in metrics.items() if not (any(s in k for s in skip) and "/task/" in k)}
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parser of ``scripts/evaluate_factorized_critic.py``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True, help="Training config of the factorized critic.")
     parser.add_argument("--data-config", type=Path)
@@ -288,6 +294,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 def main(argv: list[str] | None = None) -> None:
+    """Evaluate a factorized critic checkpoint and write its JSON report."""
     args = parse_args(argv)
     model, step, model_config, data_config, loader, groups, context = load_evaluation(
         args.config, args.data_config, args.checkpoint, args.split, args.batch_size, args.num_workers

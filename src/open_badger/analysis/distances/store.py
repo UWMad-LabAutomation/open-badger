@@ -103,9 +103,11 @@ class DistanceStore:
         self.root = Path(root)
 
     def path(self, task: str, frame: int) -> Path:
+        """File of one task's distances at ``frame``."""
         return self.root / task / f"t{frame:05d}.npz"
 
     def is_complete(self, plan: TaskPlan, frame: int) -> bool:
+        """Whether distances for ``frame`` are saved; raises if they were computed for other episodes."""
         path = self.path(plan.task, frame)
         if not path.is_file():
             return False
@@ -119,6 +121,7 @@ class DistanceStore:
         return True
 
     def save(self, plan: TaskPlan, frame: int, distances: np.ndarray, num_elements: int) -> None:
+        """Save the distance matrix of the active episodes at ``frame``."""
         positions = plan.active(frame)
         path = self.path(plan.task, frame)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -139,10 +142,12 @@ class DistanceStore:
         os.replace(partial, path)
 
     def load(self, task: str, frame: int) -> dict[str, Any]:
+        """Every array saved for one task and frame."""
         with np.load(self.path(task, frame)) as stored:
             return {key: stored[key] for key in stored.files}
 
     def frames(self, task: str) -> list[int]:
+        """Frames with saved distances for ``task``."""
         return sorted(int(p.stem[1:]) for p in (self.root / task).glob("t*.npz"))
 
 

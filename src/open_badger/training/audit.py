@@ -21,6 +21,7 @@ _LORA_MODULE = re.compile(r"(?:^|\.)([A-Za-z0-9_]+)\.lora_[AB]\.")
 
 
 def categorize(name: str) -> str:
+    """Audit category of a parameter name: value head, LoRA, vision or base."""
     if name.startswith("value_head"):
         return "value_head"
     if ".lora_A" in name or ".lora_B" in name:
@@ -101,6 +102,7 @@ def summarize_optimizer(optimizer: torch.optim.Optimizer, model: nn.Module) -> d
 
 
 def format_report(summary: Mapping[str, Any], optimizer: Mapping[str, Any] | None = None) -> str:
+    """Text table of the parameter summary, followed by the optimizer groups and any problems."""
     lines = [f"{'category':<12}{'tensors':>9}{'params':>16}{'trainable':>16}  dtypes"]
     for name, entry in summary["categories"].items():
         lines.append(

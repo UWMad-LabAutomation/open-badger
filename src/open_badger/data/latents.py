@@ -30,6 +30,7 @@ CACHE_KEYS = ("camera_keys", "history_steps", "history_stride", "anchor_stride",
 
 
 def anchor_frames(length: int, anchor_stride: int) -> list[int]:
+    """Anchor frames of an episode with ``length`` labeled frames: every ``anchor_stride``-th frame."""
     return list(range(0, length, anchor_stride))
 
 
@@ -72,9 +73,11 @@ class LatentCache:
         self._layout: dict[int, tuple[int, tuple[int, ...], np.dtype, dict[int, int]]] = {}
 
     def episode_path(self, episode: int) -> Path:
+        """Path of the ``.npy`` file holding one episode's latents."""
         return self.root / f"episode_{episode:06d}.npy"
 
     def check(self, expected: Mapping[str, Any]) -> None:
+        """Raise if the cache was written with other cameras, history, stride or horizon than ``expected``."""
         mismatched = {
             key: (self.meta.get(key), expected[key])
             for key in CACHE_KEYS
@@ -112,6 +115,7 @@ class LatentCache:
 
     @staticmethod
     def write_meta(root: str | Path, meta: Mapping[str, Any]) -> None:
+        """Write the cache metadata, or check it against an existing file."""
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True)
         path = root / CACHE_META
@@ -123,6 +127,7 @@ class LatentCache:
         path.write_text(json.dumps(dict(meta), indent=2), encoding="utf-8")
 
     def write_episode(self, episode: int, latents: torch.Tensor) -> None:
+        """Write one episode's BF16 latents atomically."""
         path = self.episode_path(episode)
         partial = path.with_name(path.name + ".partial")
         with partial.open("wb") as handle:

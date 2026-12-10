@@ -41,6 +41,7 @@ class LatentCritic(ValueCritic):
     model_name = "latent_critic"
 
     def build_network(self) -> None:
+        """Build the projections, embeddings, transformer blocks, value head and future-latent decoder from the config."""
         data_config = self.config.get("data", {}) or {}
         features = data_config.get("features", {}) or {}
         sampling = data_config.get("sampling", {}) or {}
@@ -147,9 +148,11 @@ class LatentCritic(ValueCritic):
 
     @property
     def preprocessor_handles_device(self) -> bool:
+        """``preprocess_batch`` already moves tensors to the model device."""
         return True
 
     def preprocess_batch(self, batch: Mapping[str, Any]) -> dict[str, torch.Tensor]:
+        """Check shapes and normalize the latents, robot state, actions and task ids of a batch."""
         latents = batch["latents"].to(self.device)
         expected = (len(self.image_keys), self.tokens_per_camera, self.embed_dim)
         if latents.ndim != 4 or tuple(latents.shape[1:]) != expected:
@@ -174,6 +177,7 @@ class LatentCritic(ValueCritic):
         return inputs
 
     def forward(self, inputs: Mapping[str, torch.Tensor], **kwargs: Any) -> dict[str, torch.Tensor]:
+        """Value logits and probabilities, the readout token and the future-latent prediction."""
         latents = inputs["latents"]
         batch = latents.shape[0]
         types = self.type_embed
@@ -265,6 +269,7 @@ class LatentCritic(ValueCritic):
         return self.weight_normalizer
 
     def supervision_identity(self) -> dict[str, Any] | None:
+        """Loss-weighting settings and normalizer recorded in the checkpoint identity, or ``None`` when unweighted."""
         if self.supervision is None:
             return None
         return {**self.supervision.to_dict(), "normalizer": self.weight_normalizer}
@@ -339,6 +344,7 @@ class LatentCritic(ValueCritic):
         }
 
     def compute_metrics(self, batch: Any, outputs: Any) -> dict[str, float]:
+        """Value-critic metrics plus normalized and support-normalized return MAE."""
         from open_badger.data.returns import ReturnConfig, classes_to_returns
 
         metrics = super().compute_metrics(batch, outputs)
@@ -374,6 +380,7 @@ class FactorizedLatentCritic(LatentCritic):
     model_name = "factorized_latent_critic"
 
     def build_network(self) -> None:
+        """The latent critic network with a duration head over steps remaining and a failure logit."""
         super().build_network()
         if self.supervision is not None:
             raise ValueError("supervision_weighting is only implemented for the predictive Q critic.")
@@ -390,6 +397,7 @@ class FactorizedLatentCritic(LatentCritic):
         self.to(device=self.device, dtype=self.dtype)
 
     def forward(self, inputs: Mapping[str, torch.Tensor], **kwargs: Any) -> dict[str, torch.Tensor]:
+        """Latent-critic outputs plus the failure logit and probability."""
         outputs = super().forward(inputs, **kwargs)
         logit = self.outcome_head(outputs["readout"]).squeeze(-1)
         outputs["failure_logit"] = logit
@@ -401,11 +409,13 @@ class FactorizedLatentCritic(LatentCritic):
         return (outputs["probabilities"].float() * self.duration_grid).sum(dim=-1)
 
     def expected_duration(self, outputs: Mapping[str, torch.Tensor]) -> torch.Tensor:
+        """Expected number of steps remaining."""
         return -self.duration_return(outputs) / self.duration_config.step_penalty
 
     def reconstructed_return(
         self, outputs: Mapping[str, torch.Tensor], failure_penalty: float | None = None, *, hard: bool = False
     ) -> torch.Tensor:
+        """``-E[duration] - C * P(failure)`` (or with ``P >= 0.5`` when ``hard``), with ``C`` defaulting to ``value.failure_penalty``."""
         penalty = self.failure_penalty if failure_penalty is None else failure_penalty
         return reconstruct_return(
             self.duration_return(outputs), outputs["failure_probability"], penalty, hard=hard
@@ -420,14 +430,17 @@ class FactorizedLatentCritic(LatentCritic):
         return ~torch.as_tensor(batch["success"], device=device).bool().reshape(-1)
 
     def duration_loss(self, batch: Mapping[str, Any], outputs: Mapping[str, torch.Tensor]) -> torch.Tensor:
+        """Cross-entropy of the duration distribution."""
         logits = outputs["logits"]
         return F.cross_entropy(logits.float(), self._duration_targets(batch, logits.device))
 
     def outcome_loss(self, batch: Mapping[str, Any], outputs: Mapping[str, torch.Tensor]) -> torch.Tensor:
+        """Binary cross-entropy of the failure logit."""
         logit = outputs["failure_logit"]
         return F.binary_cross_entropy_with_logits(logit.float(), self._failed(batch, logit.device).float())
 
     def compute_loss(self, batch: Any, outputs: Any) -> torch.Tensor:
+        """Duration loss plus ``value.outcome_weight`` times the failure loss."""
         return self.duration_loss(batch, outputs) + self.outcome_weight * self.outcome_loss(batch, outputs)
 
     def return_bucket_width(self) -> float:
@@ -436,6 +449,7 @@ class FactorizedLatentCritic(LatentCritic):
         return -config.min_return / (self.num_value_bins - 1)
 
     def compute_metrics(self, batch: Any, outputs: Any) -> dict[str, float]:
+        """Duration, failure-head and reconstructed-return metrics of a batch."""
         device = outputs["logits"].device
         step = self.duration_config.step_penalty
         probabilities = outputs["probabilities"].float()
@@ -500,6 +514,7 @@ class FactorizedLatentCritic(LatentCritic):
         return metrics
 
     def training_step(self, batch: Mapping[str, Any]) -> dict[str, Any]:
+        """Loss (duration, failure and weighted prediction terms) and scalar metrics of one batch."""
         inputs = self.preprocess_batch(batch)
         outputs = self(inputs)
         loss_duration = self.duration_loss(batch, outputs)

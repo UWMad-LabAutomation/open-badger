@@ -34,12 +34,14 @@ STAGES = ("counts", "infer", "labels", "analyze", "curves")
 
 
 def read_config(path: Path) -> dict[str, Any]:
+    """Analysis settings from a YAML file."""
     import yaml
 
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parser of ``scripts/generate_advantage_labels.py``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=Path("configs/analysis/advantages.yaml"))
     parser.add_argument("--stages", nargs="+", choices=STAGES, default=list(STAGES))
@@ -50,6 +52,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
+    """Run the selected stages in order."""
     args = parse_args(argv)
     config = read_config(args.config)
     out = args.output_dir or Path(config["output_dir"])

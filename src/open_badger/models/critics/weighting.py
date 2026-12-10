@@ -45,6 +45,8 @@ PROFILES: dict[str, Callable[[SupervisionWeighting, torch.Tensor, torch.Tensor],
 
 @dataclass(frozen=True)
 class SupervisionWeighting:
+    """Per-sample weights of the value cross-entropy for one profile, plus the divergence phases of each task."""
+
     profile: str
     task_names: tuple[str, ...]
     normalization: str = "global_mean"
@@ -118,6 +120,7 @@ class SupervisionWeighting:
         return mean
 
     def to_dict(self) -> dict[str, Any]:
+        """Settings recorded in the checkpoint identity and the run manifest."""
         return {
             "profile": self.profile, "normalization": self.normalization, "min_weight": self.min_weight,
             "ramp_frames": self.ramp_frames, "onsets": dict(self.onsets or {}),

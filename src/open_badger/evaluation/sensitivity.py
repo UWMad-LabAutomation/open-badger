@@ -93,6 +93,7 @@ def measure(
 def report_for(
     change: Mapping[str, Mapping[str, np.ndarray]], base: Mapping[str, np.ndarray], tasks: list[str]
 ) -> dict[str, Any]:
+    """Return error and change of each output under each action swap, against the spread of the unswapped outputs."""
     report: dict[str, Any] = {"reference": {
         f"{name}_std": float(base[name].std()) for name in QUANTITIES[:3]
     }}
@@ -116,6 +117,7 @@ def report_for(
     return report
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parser of ``scripts/evaluate_action_sensitivity.py``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--data-config", type=Path)
@@ -137,6 +139,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 def main(argv: list[str] | None = None) -> None:
+    """Measure how the critic's outputs change when only the actions change, and write the JSON report."""
     args = parse_args(argv)
     model, step, model_config, _, loader, groups, _ = load_evaluation(
         args.config, args.data_config, args.checkpoint, args.split, args.batch_size, args.num_workers

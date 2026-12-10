@@ -31,6 +31,7 @@ class TaskPlan:
 
     @property
     def timesteps(self) -> list[int]:
+        """Cached anchor frames up to the longest episode of the task."""
         return list(range(0, max(self.lengths), self.anchor_stride))
 
     def active(self, frame: int) -> list[int]:
@@ -38,9 +39,11 @@ class TaskPlan:
         return [i for i, length in enumerate(self.lengths) if frame < length]
 
     def counts(self) -> list[int]:
+        """Number of active episodes at each timestep."""
         return [len(self.active(t)) for t in self.timesteps]
 
     def clip_frames(self, position: int) -> list[int]:
+        """Cached clip end frames of the episode at ``position``."""
         return clip_end_frames(self.lengths[position], self.anchor_stride, self.horizon)
 
 def build_task_plans(
@@ -52,6 +55,7 @@ def build_task_plans(
     anchor_stride: int,
     horizon: int,
 ) -> list[TaskPlan]:
+    """One ``TaskPlan`` per task: its selected episodes, outcomes and labeled lengths."""
     ids = {name: i for i, name in enumerate(task_names)}
     plans = []
     for task in tasks:
@@ -72,6 +76,7 @@ def build_task_plans(
     return plans
 
 def to_plain(value: Any) -> Any:
+    """Convert numpy and torch values (recursively) into JSON-serializable Python values."""
     if isinstance(value, Mapping):
         return {str(k): to_plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple, set)):
@@ -93,6 +98,7 @@ def write_json(path: Path, document: Any) -> None:
 SUCCESS_COLOR, FAILURE_COLOR = "#1b7837", "#b2182b"
 
 def pyplot():
+    """``matplotlib.pyplot`` with the Agg backend; raises a clear error when matplotlib is missing."""
     try:
         import matplotlib
 
@@ -106,6 +112,7 @@ def pyplot():
     return plt
 
 def save_figure(fig, path: Path, dpi: int) -> Path:
+    """Save ``fig`` to ``path`` (creating its folder), close it and return the path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=dpi, bbox_inches="tight")
     pyplot().close(fig)

@@ -73,6 +73,7 @@ class Model(nn.Module, ABC):
 
     @property
     def name(self) -> str:
+        """Registered name of the model."""
         return self.model_name
 
     @property
@@ -102,6 +103,7 @@ class Model(nn.Module, ABC):
         artifact_name: str,
         tensors: Mapping[str, torch.Tensor],
     ) -> None:
+        """Load the weights of a training checkpoint artifact (``model.safetensors``) strictly."""
         if artifact_name != "model.safetensors":
             raise ValueError(f"Unsupported safe-tensor checkpoint artifact: {artifact_name!r}.")
         self.load_state_dict(dict(tensors), strict=True)
@@ -173,14 +175,17 @@ class Model(nn.Module, ABC):
         return self.training_step(batch)
 
     def set_device(self, device: str | torch.device) -> None:
+        """Move the model to ``device`` and remember it."""
         self.device = self._resolve_device(device)
         self.to(self.device)
 
     def set_dtype(self, dtype: str | torch.dtype) -> None:
+        """Cast the model to ``dtype`` and remember it."""
         self.dtype = self._resolve_dtype(dtype)
         self.to(dtype=self.dtype)
 
     def load_checkpoint(self, path: str | None = None) -> None:
+        """Load a state dict from ``path`` (or the configured checkpoint path); does nothing without one."""
         checkpoint_path = path or self.checkpoint_path
         if checkpoint_path is None:
             return
@@ -191,6 +196,7 @@ class Model(nn.Module, ABC):
         self.load_state_dict(state_dict, strict=False)
 
     def save_checkpoint(self, path: str | None = None) -> None:
+        """Save the state dict to ``path`` (or the configured checkpoint path)."""
         checkpoint_path = path or self.checkpoint_path
         if checkpoint_path is None:
             raise ValueError("A checkpoint path must be provided to save a model state.")
@@ -198,6 +204,7 @@ class Model(nn.Module, ABC):
         torch.save({"model_state_dict": self.state_dict()}, checkpoint_path)
 
     def freeze_parameters(self, freeze: bool = True, exclude: set[str] | None = None) -> None:
+        """Set ``requires_grad`` to ``not freeze`` on every parameter except those named in ``exclude``."""
         exclude = exclude or set()
         for name, parameter in self.named_parameters():
             if name in exclude:
@@ -205,6 +212,7 @@ class Model(nn.Module, ABC):
             parameter.requires_grad = not freeze
 
     def unfreeze_parameters(self, exclude: set[str] | None = None) -> None:
+        """Make every parameter trainable except those named in ``exclude``."""
         self.freeze_parameters(freeze=False, exclude=exclude)
 
     @staticmethod
@@ -257,10 +265,12 @@ class ModelRegistry:
 
     @classmethod
     def available_models(cls) -> list[str]:
+        """Sorted normalized names and aliases of every registered model."""
         return sorted(cls._registry)
 
     @classmethod
     def get(cls, name: str) -> type[Model]:
+        """Model class registered under ``name`` or one of its aliases; raises ``KeyError`` for an unknown name."""
         normalized_name = cls._normalize_name(name)
         if normalized_name not in cls._registry:
             available = ", ".join(cls.available_models()) or "none"
@@ -269,6 +279,7 @@ class ModelRegistry:
 
     @classmethod
     def build(cls, name: str, config: dict[str, Any] | None = None, **kwargs: Any) -> Model:
+        """Instantiate the model registered under ``name`` with ``config``."""
         model_cls = cls.get(name)
         model_config = dict(config or {})
         model_config.setdefault("name", name)
@@ -280,6 +291,7 @@ class ModelRegistry:
 
     @classmethod
     def build_from_config(cls, config: dict[str, Any]) -> Model:
+        """Instantiate the model named by ``config['model']['name']``."""
         if not isinstance(config, dict):
             raise TypeError("Model config must be a dictionary.")
 

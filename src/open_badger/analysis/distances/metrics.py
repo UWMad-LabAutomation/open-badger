@@ -20,6 +20,7 @@ from open_badger.evaluation.metrics import auroc
 
 @dataclass(frozen=True)
 class MetricConfig:
+    """Neighbor counts, suitability thresholds and divergence detector settings of the distance metrics."""
     neighbor_counts: tuple[int, ...] = (5, 10, 20, 50)
     conditioned_counts: tuple[int, ...] = (5, 10, 20)
     headline_k: int = 10
@@ -34,6 +35,7 @@ class MetricConfig:
 
     @classmethod
     def from_mapping(cls, config: Mapping[str, Any]) -> MetricConfig:
+        """Settings from the ``metrics`` and ``divergence`` blocks of the analysis config."""
         metrics = config.get("metrics", {}) or {}
         divergence = config.get("divergence", {}) or {}
         built = cls(
@@ -57,10 +59,12 @@ class MetricConfig:
 
     @property
     def all_k(self) -> tuple[int, ...]:
+        """Every neighbor count used, including 1."""
         return tuple(sorted({1, *self.neighbor_counts}))
 
     @property
     def separation_ks(self) -> tuple[int, ...]:
+        """Neighbor counts of the signed separation, including 1."""
         return tuple(sorted({1, *self.conditioned_counts}))
 
 

@@ -22,6 +22,7 @@ SETS = ("all", "train")
 
 
 def classify_episode(episode: int, record: Mapping[str, Any], policy_prefixes: Sequence[str]) -> str:
+    """Population of an episode: ``H`` (successful human), ``S`` or ``F`` (rollout of an allowed policy); raises otherwise."""
     source, policy = record.get("source"), record.get("policy")
     if source not in ("human", "rollout") or not policy:
         raise ValueError(f"Episode {episode} has no known source and policy ({source!r}, {policy!r}); refusing to guess.")
@@ -43,13 +44,16 @@ class PopulationPlan(TaskPlan):
     layouts: tuple[str, ...] = ()
 
     def members(self, groups: Iterable[str], train_only: bool) -> list[int]:
+        """Row positions of the given groups, optionally only training-pool episodes."""
         wanted = set(groups)
         return [i for i, g in enumerate(self.groups) if g in wanted and (self.in_train[i] or not train_only)]
 
     def rollouts(self, train_only: bool) -> list[int]:
+        """Row positions of the autonomous rollouts (``S`` and ``F``)."""
         return self.members(("S", "F"), train_only)
 
     def humans(self, train_only: bool) -> list[int]:
+        """Row positions of the human demonstrations."""
         return self.members(("H",), train_only)
 
 
@@ -57,6 +61,7 @@ def build_population_plans(
     records: Mapping[int, Mapping[str, Any]], test: Iterable[int], tasks: Sequence[str], task_names: Sequence[str],
     *, anchor_stride: int, horizon: int, policy_prefixes: Sequence[str],
 ) -> list[PopulationPlan]:
+    """One ``PopulationPlan`` per task over every episode, with its group, training-pool flag and layout."""
     test = {int(e) for e in test}
     ids = {name: i for i, name in enumerate(task_names)}
     plans = []
@@ -79,11 +84,13 @@ def build_population_plans(
 
 
 def population_counts(plan: PopulationPlan, frame: int, rows: Sequence[int]) -> dict[str, int]:
+    """Number of active episodes of each group among ``rows`` at ``frame``."""
     active = set(plan.active(frame))
     return {g: sum(1 for i in rows if i in active and plan.groups[i] == g) for g in GROUPS}
 
 
 def episode_table(plan: PopulationPlan) -> list[dict[str, Any]]:
+    """One row per episode: task, group, labeled length, training-pool flag and layout."""
     return [
         {"task": plan.task, "episode": e, "group": g, "labeled_length": n, "in_train": t, "layout_id": lay}
         for e, g, n, t, lay in zip(plan.episodes, plan.groups, plan.lengths, plan.in_train, plan.layouts, strict=True)
@@ -91,6 +98,7 @@ def episode_table(plan: PopulationPlan) -> list[dict[str, Any]]:
 
 
 def speed_summary(plan: PopulationPlan) -> dict[str, dict[str, float]]:
+    """Labeled-length statistics of each group."""
     out = {}
     for g in GROUPS:
         lengths = np.array([n for n, group in zip(plan.lengths, plan.groups, strict=True) if group == g], dtype=float)

@@ -1,2 +1,1 @@
-# Top-level package for the Open Badger research framework.
-# Keep the public API small and export only stable framework components.
+"""Open Badger: robot policy fine-tuning and the value critics that score its data."""

@@ -20,6 +20,7 @@ from open_badger.evaluation.metrics import advantage_summary, auroc
 
 
 def select(df: pd.DataFrame, *, group: str | None = None, task: str = "ALL", source: str = "all", outcome: str = "all", nonterminal: bool = False) -> pd.DataFrame:
+    """Rows of one split group, task, source and outcome, optionally only non-terminal chunks."""
     mask = np.ones(len(df), bool)
     if group is not None:
         mask &= df.split.isin(GROUPS[group]).to_numpy()
@@ -35,6 +36,7 @@ def select(df: pd.DataFrame, *, group: str | None = None, task: str = "ALL", sou
 
 
 def distribution_table(df: pd.DataFrame, tasks: list[str], near: float) -> pd.DataFrame:
+    """Advantage distribution of each value source, split group and task."""
     rows = []
     for vs, d in df.groupby("value_source"):
         for group in GROUPS:
@@ -178,6 +180,7 @@ def agreement_table(df: pd.DataFrame, tasks: list[str]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 def stage_analyze(config: Mapping[str, Any], out: Path) -> None:
+    """Write and print every summary table of the advantage labels."""
     settings = job_settings(config)
     df = pd.read_parquet(out / "advantage_labels.parquet")
     tasks, near = settings["tasks"], float(config["advantage"]["near_zero"])

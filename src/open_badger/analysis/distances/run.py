@@ -80,6 +80,7 @@ class Setup:
         self.dataset_tasks = dataset_tasks
 
     def resolve(self, path: str | Path) -> Path:
+        """``path`` relative to the repository root unless it is absolute."""
         path = Path(path)
         return path if path.is_absolute() else self.root / path
 
@@ -97,6 +98,7 @@ class Setup:
         return label, tasks
 
     def open_cache(self) -> LatentCache:
+        """The latent cache, checked against the job's sampling settings."""
         cache = LatentCache(self.cache_dir)
         sampling = self.data_config.get("sampling", {}) or {}
         fps = float(json.loads((self.resolve(self.data_config["source"]["root"]) / "meta/info.json").read_text())["fps"])
@@ -124,23 +126,27 @@ class Setup:
         return plans
 
     def data_config_for_frames(self) -> dict[str, Any]:
+        """The data config with an absolute dataset root, for reading camera frames."""
         config = dict(self.data_config)
         config["source"] = {**config["source"], "root": str(self.resolve(config["source"]["root"]))}
         return config
 
     @property
     def num_elements(self) -> int:
+        """Values per cached clip: cameras x tokens x channels."""
         meta = json.loads((self.cache_dir / "meta.json").read_text(encoding="utf-8"))
         return len(meta["camera_keys"]) * int(meta["tokens_per_camera"]) * int(meta["embed_dim"])
 
 
 def distance_options(config: dict[str, Any]) -> dict[str, Any]:
+    """Distance method and chunk sizes from the ``distance`` block."""
     d = config["distance"]
     return {"method": "cdist" if d["method"] == "auto" else d["method"], "row_chunk": int(d["row_chunk"]), "col_chunk": int(d["col_chunk"]),
             "feature_chunk": int(d["feature_chunk"])}
 
 
 def run_distances(setup: Setup, device: torch.device) -> None:
+    """Compute and save the distance matrices of every task and frame not saved yet."""
     cache = setup.open_cache()
     options = distance_options(setup.config)
     threads = int(setup.config["distance"]["io_threads"])
@@ -186,6 +192,7 @@ def _sync(device: torch.device) -> None:
 
 
 def run_benchmark(setup: Setup, device: torch.device, args: argparse.Namespace) -> dict[str, Any]:
+    """Time one frame with both distance methods and estimate the cost of the whole run."""
     plan = setup.plans[0]
     benchmark = setup.config.get("benchmark", {}) or {}
     frame = args.timestep if args.timestep is not None else benchmark.get("timestep")
@@ -275,6 +282,7 @@ def run_benchmark(setup: Setup, device: torch.device, args: argparse.Namespace) 
 
 
 def run_metrics(setup: Setup, args: argparse.Namespace) -> None:
+    """Tables, summaries, plots, comparisons and W&B logging from the saved distances."""
     config, mc = setup.config, setup.metric_config
     tasks = [p.task for p in setup.plans]
     run_dir = setup.output / "runs" / setup.label
@@ -337,6 +345,7 @@ def run_metrics(setup: Setup, args: argparse.Namespace) -> None:
 
 
 def log_wandb(setup, summaries, macro, timesteps, plot_paths, comparison_paths) -> None:
+    """Log the per-task and macro curves, the summary table and the figures to W&B."""
     settings = setup.config.get("wandb", {}) or {}
     try:
         import wandb
@@ -381,6 +390,7 @@ def log_wandb(setup, summaries, macro, timesteps, plot_paths, comparison_paths) 
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Parser of ``scripts/analyze_latent_distances.py``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/analysis/distances.yaml")
     parser.add_argument("--stage", choices=("benchmark", "distances", "metrics", "all"), default="all")
@@ -397,6 +407,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the selected stage of the latent distance analysis."""
     args = build_parser().parse_args(argv)
     config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     if args.device:

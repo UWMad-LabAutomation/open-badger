@@ -20,6 +20,7 @@ class MolmoAct2(Model):
     model_name = "molmoact2"
 
     def build_network(self) -> None:
+        """Build the LeRobot MolmoAct2 policy and its processors from the config and dataset metadata."""
         try:
             from lerobot.configs import FeatureType, NormalizationMode, PolicyFeature
             from lerobot.policies.molmoact2.configuration_molmoact2 import (
@@ -193,6 +194,7 @@ class MolmoAct2(Model):
 
     @property
     def preprocessor_handles_device(self) -> bool:
+        """``preprocess_batch`` already moves tensors to the model device."""
         return True
 
     def configure_dataset(
@@ -470,6 +472,7 @@ class MolmoAct2(Model):
         artifact_name: str,
         tensors: Mapping[str, torch.Tensor],
     ) -> None:
+        """Load the trainable tensors of a checkpoint written by the selected strategy."""
         expected_name, _ = self.training_checkpoint_artifact()
         if artifact_name != expected_name:
             raise ValueError(

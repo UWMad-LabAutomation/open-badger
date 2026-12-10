@@ -36,6 +36,7 @@ STAT_COLUMNS = ("observation.state", "action")
 def select_test_episodes(
     records: Mapping[int, Mapping[str, Any]], *, fraction: float, seed: int
 ) -> list[int]:
+    """Fixed test episodes: ``fraction`` of the training episodes, stratified by task, source and outcome."""
     strata: dict[tuple, list[int]] = defaultdict(list)
     for episode, record in sorted(records.items()):
         if record.get("split") == "train":
@@ -51,6 +52,7 @@ def select_test_episodes(
 def quantile_stats(
     columns: Mapping[str, np.ndarray], spans: Mapping[int, tuple[int, int]]
 ) -> dict[str, dict[str, list[float]]]:
+    """q01 and q99 of each column over the frames of the given episode spans."""
     rows = np.concatenate([np.arange(start, start + length) for start, length in spans.values()])
     return {
         name: {
@@ -62,6 +64,7 @@ def quantile_stats(
 
 
 def build_split(root: Path, *, fraction: float, seed: int) -> dict[str, Any]:
+    """Test episodes and train-only quantile statistics of the dataset at ``root``."""
     from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata
 
     records = load_episode_records(root / OUTCOMES_RELATIVE_PATH)
@@ -87,6 +90,7 @@ def build_split(root: Path, *, fraction: float, seed: int) -> dict[str, Any]:
 
 
 def main() -> None:
+    """Write ``meta/critic_split.json``; refuses to overwrite it without ``--force``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, help="Default: <root>/meta/critic_split.json.")

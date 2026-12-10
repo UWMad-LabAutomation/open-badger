@@ -42,6 +42,7 @@ class RECAPCritic(ValueCritic):
     timestep_key = "frame_index"
 
     def build_network(self) -> None:
+        """Load the Qwen backbone and processor, add the value head and apply the fine-tuning strategy."""
         try:
             from transformers import AutoModelForImageTextToText, AutoProcessor
         except ImportError as exc:
@@ -173,6 +174,7 @@ class RECAPCritic(ValueCritic):
 
     @property
     def preprocessor_handles_device(self) -> bool:
+        """``preprocess_batch`` already moves tensors to the model device."""
         return True
 
     def configure_dataset(

@@ -74,6 +74,7 @@ def _split_s3_uri(uri: str) -> tuple[str, str]:
 
 
 def stage_data(args: argparse.Namespace, client_factory: ClientFactory) -> int:
+    """Upload a dataset directory to S3 (dry run unless ``--submit``)."""
     files = sorted(path for path in args.dataset_dir.rglob("*") if path.is_file())
     if not files:
         print(f"No files under {args.dataset_dir}.", file=sys.stderr)
@@ -225,6 +226,7 @@ def follow_job(
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Parser of the ``stage-data``, ``sagemaker`` and ``follow`` commands."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -269,6 +271,7 @@ def main(
     host_environment: dict[str, str] | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
+    """Run one cloud-job command; returns the exit code."""
     args = build_parser().parse_args(argv)
     if args.command == "stage-data":
         return stage_data(args, client_factory)

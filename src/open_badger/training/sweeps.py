@@ -60,6 +60,7 @@ def nested_order(
 
 
 def subset_size(fraction: float, total: int) -> int:
+    """Number of episodes in a ``fraction`` subset of ``total``, at least one."""
     if not 0 < fraction <= 1:
         raise ValueError(f"Dataset fraction {fraction} must be in (0, 1].")
     return max(1, int(fraction * total + 0.5))
@@ -76,6 +77,7 @@ def allocate_equally(total: int, availability: Sequence[int]) -> list[int] | Non
 
 
 def largest_feasible_budget(availability: Sequence[int]) -> int:
+    """Largest episode total that can be split equally over tasks with these availabilities."""
     for total in range(len(availability) * (min(availability) + 1), 0, -1):
         if allocate_equally(total, availability) is not None:
             return total
@@ -91,6 +93,7 @@ def labeled_length(record: Mapping[str, Any]) -> int:
 
 
 def anchor_count(record: Mapping[str, Any], anchor_stride: int) -> int:
+    """Number of anchors of an episode record at ``anchor_stride``."""
     return -(-labeled_length(record) // anchor_stride)
 
 
@@ -111,6 +114,7 @@ def _get_path(mapping: Mapping[str, Any], dotted: str) -> Any:
 
 @dataclass
 class ExperimentPlan:
+    """One planned experiment: its episodes, counts, schedule and generated job."""
     id: str
     sweep: str
     sweep_type: str
@@ -134,6 +138,7 @@ class ExperimentPlan:
     job: dict[str, Any] = field(repr=False)
 
     def manifest(self) -> dict[str, Any]:
+        """Episode lists and counts written to the experiment's manifest."""
         summary = {
             key: value
             for key, value in self.__dict__.items()
@@ -150,6 +155,7 @@ class ExperimentPlan:
 
 @dataclass
 class SweepPlan:
+    """Every experiment of a sweep config and where they write."""
     name: str
     output_root: Path
     experiments: list[ExperimentPlan]
@@ -157,6 +163,7 @@ class SweepPlan:
     config: dict[str, Any]
 
     def select(self, sweeps: Sequence[str] | None = None, ids: Sequence[str] | None = None):
+        """Experiments of the named sweeps or ids; raises for an unknown id."""
         if ids:
             known = {e.id: e for e in self.experiments}
             missing = [i for i in ids if i not in known]
@@ -173,6 +180,7 @@ class SweepPlan:
 
 
 def load_sweep_config(path: str | Path) -> dict[str, Any]:
+    """Sweep settings from a YAML file."""
     config = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     if not isinstance(config, Mapping):
         raise ValueError(f"{path} must contain a mapping.")
@@ -191,6 +199,7 @@ def load_sweep_config(path: str | Path) -> dict[str, Any]:
 
 
 def dump_yaml(path: Path, document: Mapping[str, Any]) -> None:
+    """Write ``document`` as YAML, keeping key order."""
     path.write_text(
         yaml.safe_dump(dict(document), sort_keys=False, default_flow_style=None, width=100000),
         encoding="utf-8",
@@ -298,6 +307,7 @@ class _Context:
 
 
 def build_plan(config_path: str | Path, repo_root: str | Path) -> SweepPlan:
+    """Plan every experiment of a sweep config, checking each composed job against the ``require`` block."""
     repo_root = Path(repo_root).resolve()
     config = load_sweep_config(config_path)
     context = _Context(config, repo_root)

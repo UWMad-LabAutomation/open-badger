@@ -67,10 +67,12 @@ def state_layout() -> list[dict[str, Any]]:
 
 
 def normalize_quaternions(q: torch.Tensor) -> torch.Tensor:
+    """Unit quaternions (x, y, z, w)."""
     return q / q.norm(dim=-1, keepdim=True).clamp_min(1e-12)
 
 
 def quaternion_multiply(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    """Hamilton product of quaternions in (x, y, z, w) order."""
     ax, ay, az, aw = a.unbind(-1)
     bx, by, bz, bw = b.unbind(-1)
     return torch.stack(
@@ -85,6 +87,7 @@ def quaternion_multiply(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
 
 
 def quaternion_conjugate(q: torch.Tensor) -> torch.Tensor:
+    """Conjugate (inverse rotation) of unit quaternions."""
     return q * torch.tensor([-1.0, -1.0, -1.0, 1.0], dtype=q.dtype, device=q.device)
 
 
@@ -157,6 +160,7 @@ class StateChannels:
         self.names = (*self.static_names, *self.motion_names)
 
     def components(self, now: torch.Tensor, before: Mapping[int, torch.Tensor]) -> dict[str, torch.Tensor]:
+        """Every state channel at one frame: dimensions, groups and motion over each interval."""
         parts = dict(static_components(now))
         for delta in self.deltas:
             for name, value in motion_components(now, before[delta]).items():
@@ -178,11 +182,13 @@ class StateChannels:
         return torch.stack(stack)
 
     def component_names(self) -> list[str]:
+        """Names of the components, in order."""
         keys = [*DIM_NAMES, *GROUP_NAMES]
         keys += [f"d{delta}/{name}" for delta in self.deltas for name in GROUP_NAMES]
         return keys
 
     def units(self) -> dict[str, str]:
+        """Unit of each component."""
         unit: dict[str, str] = {}
         for _, span, group_unit, _ in STATE_GROUPS:
             for index in range(span.start, span.stop):

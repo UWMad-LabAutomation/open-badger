@@ -68,6 +68,7 @@ def _heatmap_figure(plt, grids: np.ndarray, vlim: float, title: str, dots: np.nd
 
 
 def plot_heatmaps(setup, series, p_step, path: Path, every: int) -> list[Path]:
+    """Token maps of the relative divergence at every ``every``-th timestep."""
     plt = pyplot()
     geometry = setup.geometry
     rel = series.arrays["rel_div"]
@@ -88,6 +89,7 @@ def plot_heatmaps(setup, series, p_step, path: Path, every: int) -> list[Path]:
 
 
 def animate_heatmaps(setup, series, path: Path) -> list[Path]:
+    """GIF animations of the token maps over time."""
     from matplotlib import animation
 
     plt = pyplot()
@@ -127,6 +129,7 @@ def animate_heatmaps(setup, series, path: Path) -> list[Path]:
 
 
 def plot_timestep_token(setup, series, p_task, path: Path) -> list[Path]:
+    """Timestep-by-token images of the relative divergence and its z-score."""
     plt = pyplot()
     geometry = setup.geometry
     out = []
@@ -170,6 +173,7 @@ def _tidy_legend(fig, ax) -> None:
 
 
 def plot_token_curves(setup, series, p_task, table_rank: np.ndarray, path: Path) -> list[Path]:
+    """Relative divergence over time of the most consistently informative tokens, raw and smoothed."""
     plt = pyplot()
     dpi = int(setup.config["plots"]["dpi"])
     top = table_rank[: int(setup.config["plots"]["curve_tokens"])]
@@ -200,6 +204,7 @@ def plot_token_curves(setup, series, p_task, table_rank: np.ndarray, path: Path)
 
 
 def plot_state_curves(setup, series, p_task, path: Path) -> list[Path]:
+    """Relative divergence over time of the state dimensions, groups and motion channels."""
     plt = pyplot()
     dpi = int(setup.config["plots"]["dpi"])
     channels = StateChannels([int(d) for d in setup.config["state"]["deltas"]])
@@ -234,6 +239,7 @@ def _alpha_names(alphas: Sequence[float]) -> list[str]:
 
 
 def plot_auroc(setup, joint, path: Path) -> list[Path]:
+    """AUROC over time of the visual, state and joint channels."""
     plt = pyplot()
     alphas = [float(a) for a in setup.config["joint"]["alphas"]]
     names = _alpha_names(alphas)
@@ -257,6 +263,7 @@ def plot_auroc(setup, joint, path: Path) -> list[Path]:
 
 
 def plot_noise_floor(setup, joint, state, tokens, p_task_tokens, top_token: int, path: Path) -> list[Path]:
+    """Observed statistics against their permutation noise floor."""
     plt = pyplot()
     names = list(StateChannels([int(d) for d in setup.config["state"]["deltas"]]).names)
     alphas = [float(a) for a in setup.config["joint"]["alphas"]]
@@ -286,6 +293,7 @@ def plot_noise_floor(setup, joint, state, tokens, p_task_tokens, top_token: int,
 
 
 def plot_composition(setup, joint, state, path: Path) -> list[Path]:
+    """Outcome composition of the nearest neighbors over time."""
     plt = pyplot()
     k_name = setup.options.headline_knn
     alphas = [float(a) for a in setup.config["joint"]["alphas"]]
@@ -311,6 +319,7 @@ def plot_composition(setup, joint, state, path: Path) -> list[Path]:
 
 
 def plot_population(setup, series, path: Path) -> list[Path]:
+    """Active successes and failures over time."""
     plt = pyplot()
     fig, ax = plt.subplots(figsize=(6, 3.2))
     ax.plot(series.frames, series.n_success, color=SUCCESS_COLOR, label="successes")
@@ -380,6 +389,7 @@ def _task_series(store, task: str):
 
 
 def make_all_plots(setup, args) -> None:
+    """Every configured figure of every task, plus the macro AUROC."""
     kinds = set(args.only or setup.config["plots"]["kinds"])
     cfg: TemporalConfig = setup.temporal
     root = setup.output / "plots"

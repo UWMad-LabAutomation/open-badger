@@ -26,6 +26,7 @@ REQUIRED_FIELDS = ("region", "role_arn", "image_uri", "s3.bucket", "s3.dataset_u
 
 
 def load_launch_config(path: str | Path) -> dict[str, Any]:
+    """Launch settings from a YAML file."""
     loaded = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     if not isinstance(loaded, dict):
         raise TypeError(f"Launch config must contain a YAML mapping: {path}")
@@ -50,6 +51,7 @@ def make_job_name(now: datetime | None = None) -> str:
 
 
 def job_s3_uris(config: Mapping[str, Any], job_name: str) -> dict[str, str]:
+    """S3 locations of a job's code tarball, output and checkpoints."""
     base = f"s3://{_lookup(config, 's3.bucket') or '<bucket>'}/" + str(
         _lookup(config, "s3.prefix") or "open-badger"
     ).strip("/")

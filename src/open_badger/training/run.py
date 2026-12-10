@@ -35,6 +35,7 @@ from open_badger.training.manifest import write_run_manifest
 
 
 def run_vla_smoke_test(model: torch.nn.Module, batches: Any) -> None:
+    """One forward pass and loss on the first batch, without a backward pass."""
     model.train()
     try:
         batch = next(iter(batches))
@@ -56,6 +57,7 @@ def run_vla_smoke_test(model: torch.nn.Module, batches: Any) -> None:
                 print(f"  {name}: {value}")
 
 def run_vla_inference_smoke_test(model: torch.nn.Module, batches: Any) -> None:
+    """Predict one action chunk from the first batch and check that it is finite."""
     predict_from_batch = getattr(model, "predict_action_chunk_from_batch", None)
     if not callable(predict_from_batch):
         raise TypeError("VLA models must implement predict_action_chunk_from_batch().")
@@ -88,6 +90,7 @@ def run_vla_inference_smoke_test(model: torch.nn.Module, batches: Any) -> None:
     )
 
 def print_parameter_summary(model: torch.nn.Module) -> None:
+    """Print the total and trainable parameter counts."""
     total = sum(parameter.numel() for parameter in model.parameters())
     trainable = sum(
         parameter.numel() for parameter in model.parameters() if parameter.requires_grad
@@ -99,6 +102,7 @@ def print_parameter_summary(model: torch.nn.Module) -> None:
     )
 
 def build_parser() -> argparse.ArgumentParser:
+    """Parser of every training option of ``scripts/train.py``."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--config",
@@ -260,9 +264,11 @@ class ValidationFilingLogger:
         self.logger = logger
 
     def log_metrics(self, metrics: Mapping[str, float], *, step: int) -> None:
+        """Forward ``metrics`` with the validation entries refiled."""
         self.logger.log_metrics(file_validation_metrics(metrics), step=step)
 
     def close(self) -> None:
+        """Close the wrapped logger."""
         self.logger.close()
 
 def configure_supervision(model: torch.nn.Module, dataset: Dataset) -> None:
@@ -285,6 +291,7 @@ def create_training_logger(
     max_updates: int,
     start_update: int,
 ) -> tuple[ExperimentLogger, int]:
+    """Console, TensorBoard and W&B logger configured from the job and the CLI."""
     model_training = model_config.get("training", {}) or {}
     logging_config = dict(model_training.get("logging", {}) or {})
     if args.log_every_steps is not None:
@@ -383,6 +390,7 @@ def run_training(
     shuffle_seed: int,
     validation_sets: Mapping[str, Dataset] | None = None,
 ) -> None:
+    """Build the optimizer and loaders, run the training loop with validation and snapshots, and close the logger."""
     model_training = model_config.get("training", {}) or {}
     optimizer_config = (model_config.get("finetuning", {}) or {}).get("optimizer", {}) or {}
     optimizer = build_optimizer(model, model_config)
@@ -496,6 +504,7 @@ def run_training(
         print(f"  {name}: {value:.6f}")
 
 def main() -> None:
+    """Entry point of ``scripts/train.py``: a smoke test or a full training run."""
     args = build_parser().parse_args()
     model_config, data_config, dataset, metadata, validation_sets = prepare_training_data(args)
     apply_loader_overrides(args, data_config)

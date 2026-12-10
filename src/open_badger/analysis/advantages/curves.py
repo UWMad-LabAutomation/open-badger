@@ -35,6 +35,7 @@ def choose_frames(episode_rows: pd.DataFrame, count: int) -> list[int]:
     return sorted(picks)
 
 def plot_trajectory(rows: pd.DataFrame, provider: Any, frames: list[int], title: str, path: Path, dpi: int) -> None:
+    """Value and advantage curves of one episode above its camera frames at ``frames``."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -90,6 +91,7 @@ def plot_trajectory(rows: pd.DataFrame, provider: Any, frames: list[int], title:
 
 def stage_curves(config: Mapping[str, Any], out: Path) -> None:
 
+    """Curves of a held-out success and failure of every configured task."""
     settings = job_settings(config)
     df = pd.read_parquet(out / "advantage_labels.parquet")
     curves = config["curves"]

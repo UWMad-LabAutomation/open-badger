@@ -25,6 +25,7 @@ CHECKPOINT_KEY = "ema_encoder"
 
 
 def default_cache_dir() -> Path:
+    """Directory for V-JEPA code and weights: ``$HF_HOME/vjepa2``."""
     root = os.environ.get("HF_HOME") or str(Path.home() / ".cache" / "huggingface")
     return Path(root) / "vjepa2"
 
@@ -65,6 +66,7 @@ def ensure_source(repository: str, revision: str, cache_dir: Path) -> Path:
 
 
 def ensure_weights(url: str, cache_dir: Path) -> Path:
+    """Local path of the weights at ``url``, downloading them on first use."""
     destination = cache_dir / "weights" / url.rsplit("/", 1)[-1]
     if not destination.is_file():
         _download(url, destination)

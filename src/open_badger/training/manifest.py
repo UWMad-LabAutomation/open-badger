@@ -92,6 +92,7 @@ def run_manifest(
     }
 
 def write_run_manifest(directory: Path, *args: Any, **kwargs: Any) -> Path:
+    """Write ``run_manifest.json`` into ``directory`` (arguments as for ``run_manifest``)."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "run_manifest.json"
     path.write_text(json.dumps(run_manifest(*args, **kwargs), indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")

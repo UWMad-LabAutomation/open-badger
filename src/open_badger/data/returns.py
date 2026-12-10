@@ -69,6 +69,7 @@ class ReturnConfig:
         return -(self.max_episode_length * self.step_penalty + self.failure_penalty)
 
     def to_dict(self) -> dict[str, Any]:
+        """Settings as a plain dictionary."""
         return asdict(self)
 
 

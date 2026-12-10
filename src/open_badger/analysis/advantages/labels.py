@@ -52,6 +52,7 @@ def job_settings(config: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 def split_of(record: Mapping[str, Any], episode: int, test: set[int]) -> str:
+    """``test``, ``valid`` or ``train`` split of an episode."""
     return "test" if episode in test else "valid" if record.get("split") == "valid" else "train"
 
 def episode_counts(settings: Mapping[str, Any], n_step: int) -> pd.DataFrame:
@@ -85,6 +86,7 @@ def count_table(episodes: pd.DataFrame) -> pd.DataFrame:
     return pd.concat(out, ignore_index=True)
 
 def stage_counts(config: Mapping[str, Any], out: Path) -> None:
+    """Write episode and chunk counts per task, split, source and outcome."""
     settings = job_settings(config)
     episodes = episode_counts(settings, int(config["advantage"]["n_step"]))
     table = count_table(episodes)
@@ -111,6 +113,7 @@ def _anchor_rows(dataset: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.n
     return (torch.stack(actions).numpy(), torch.stack(pads).numpy(), np.array(tasks), np.array(episodes), np.array(anchor))
 
 def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, workers: int | None) -> None:
+    """Run both critics over every anchor and save the values of each split."""
     import torch
     from torch.utils.data import ConcatDataset, DataLoader
 
@@ -221,6 +224,7 @@ def value_sources(config: Mapping[str, Any]) -> list[dict[str, str | None]]:
     return out
 
 def label_frame(P: Mapping[str, np.ndarray], source: Mapping[str, str | None], split: str, settings: Mapping[str, Any], config: Mapping[str, Any]) -> pd.DataFrame:
+    """Advantage labels of one split and value source, with chunk phases and loss weights."""
     n, stride, horizon = int(config["advantage"]["n_step"]), settings["stride"], settings["horizon"]
     tasks, records = settings["tasks"], settings["records"]
     result = nstep_advantages(
@@ -247,6 +251,7 @@ def label_frame(P: Mapping[str, np.ndarray], source: Mapping[str, str | None], s
     return df
 
 def stage_labels(config: Mapping[str, Any], out: Path) -> None:
+    """Write ``advantage_labels.parquet`` for every split and value source, checking the chunk counts."""
     settings = job_settings(config)
     expected = episode_counts(settings, int(config["advantage"]["n_step"])).groupby("split").chunks.sum().to_dict()
     frames = []

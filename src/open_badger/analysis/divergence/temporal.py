@@ -16,6 +16,7 @@ STAT_FAMILIES = ("rel_div", "auroc", "knn_auroc")
 
 @dataclass(frozen=True)
 class TemporalConfig:
+    """Family-wise error rate, sustained-run length, smoothing and selection settings of the temporal tables."""
     alpha: float = 0.05
     sustained_steps: int = 3
     min_frame: int = 16
@@ -26,6 +27,7 @@ class TemporalConfig:
 
     @classmethod
     def from_mapping(cls, config: Mapping[str, Any]) -> TemporalConfig:
+        """Settings from the ``temporal``, ``selection`` and ``plots`` blocks."""
         t = config.get("temporal", {}) or {}
         s = config.get("selection", {}) or {}
         return cls(

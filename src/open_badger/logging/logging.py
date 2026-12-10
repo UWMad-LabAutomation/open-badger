@@ -25,9 +25,13 @@ ENVIRONMENT_VARIABLES = (
 
 
 class MetricLogger(Protocol):
-    def log_metrics(self, metrics: Mapping[str, float], *, step: int) -> None: ...
+    """Anything that accepts scalar metrics at an update and can be closed."""
 
-    def close(self) -> None: ...
+    def log_metrics(self, metrics: Mapping[str, float], *, step: int) -> None:
+        """Record ``metrics`` at update ``step``."""
+
+    def close(self) -> None:
+        """Flush and release resources."""
 
 
 class ExperimentLogger:
@@ -70,6 +74,7 @@ class ExperimentLogger:
             self._resources = resources.pop_all()
 
     def log_metrics(self, metrics: Mapping[str, float], *, step: int) -> None:
+        """Print ``metrics`` and send them to TensorBoard and W&B when enabled."""
         if self.console:
             values = " ".join(f"{name}={value:.6g}" for name, value in metrics.items())
             print(f"update={step} {values}", flush=True)
@@ -80,6 +85,7 @@ class ExperimentLogger:
             self.wandb_run.log(dict(metrics), step=step)
 
     def close(self) -> None:
+        """Close the TensorBoard writer and finish the W&B run."""
         self._resources.close()
 
 

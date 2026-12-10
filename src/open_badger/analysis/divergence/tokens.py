@@ -25,6 +25,7 @@ from open_badger.data.latents import LatentCache
 
 @dataclass(frozen=True)
 class TokenGeometry:
+    """Layout of the cached tokens: cameras by tubelets by rows by columns."""
     cameras: tuple[str, ...]
     temporal: int
     rows: int
@@ -32,14 +33,17 @@ class TokenGeometry:
 
     @property
     def per_camera(self) -> int:
+        """Tokens per camera."""
         return self.temporal * self.rows * self.cols
 
     @property
     def count(self) -> int:
+        """Tokens per observation."""
         return len(self.cameras) * self.per_camera
 
     @classmethod
     def from_meta(cls, meta: Mapping[str, Any], override: Mapping[str, Any] | None = None) -> TokenGeometry:
+        """Geometry from the cache metadata, optionally overridden."""
         override = override or {}
         cameras = tuple(str(c) for c in meta["camera_keys"])
         if override.get("temporal") is not None:
@@ -58,15 +62,18 @@ class TokenGeometry:
         return geometry
 
     def locate(self, token: int) -> tuple[int, int, int, int]:
+        """Camera, tubelet, row and column of a token index."""
         camera, rest = divmod(int(token), self.per_camera)
         tubelet, rest = divmod(rest, self.rows * self.cols)
         row, col = divmod(rest, self.cols)
         return camera, tubelet, row, col
 
     def index(self, camera: int, tubelet: int, row: int, col: int) -> int:
+        """Token index of a camera, tubelet, row and column."""
         return camera * self.per_camera + tubelet * self.rows * self.cols + row * self.cols + col
 
     def table(self) -> list[dict[str, int | str]]:
+        """One row per token with its camera, tubelet, row and column."""
         rows = []
         for k in range(self.count):
             camera, tubelet, row, col = self.locate(k)
@@ -234,12 +241,15 @@ class StatStore:
         self.root = Path(root)
 
     def path(self, task: str, frame: int) -> Path:
+        """File of one task's statistics at ``frame``."""
         return self.root / task / f"t{frame:05d}.npz"
 
     def has(self, task: str, frame: int) -> bool:
+        """Whether statistics are saved for ``task`` at ``frame``."""
         return self.path(task, frame).is_file()
 
     def save(self, task: str, frame: int, arrays: Mapping[str, Any]) -> Path:
+        """Save the arrays of one task and frame atomically."""
         path = self.path(task, frame)
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(path.name + ".partial")
@@ -249,16 +259,20 @@ class StatStore:
         return path
 
     def load(self, task: str, frame: int) -> dict[str, np.ndarray]:
+        """Every array saved for one task and frame."""
         with np.load(self.path(task, frame), allow_pickle=False) as stored:
             return {key: stored[key] for key in stored.files}
 
     def frames(self, task: str) -> list[int]:
+        """Frames with saved statistics for ``task``."""
         return sorted(int(p.stem[1:]) for p in (self.root / task).glob("t*.npz"))
 
     def tasks(self) -> list[str]:
+        """Tasks with saved statistics."""
         return sorted(p.name for p in self.root.iterdir() if p.is_dir()) if self.root.is_dir() else []
 
 
 def eligible(success: Sequence[bool], minimum: int) -> bool:
+    """Whether there are at least ``minimum`` successes and ``minimum`` failures."""
     n_s = int(np.sum(success))
     return min(n_s, len(success) - n_s) >= minimum

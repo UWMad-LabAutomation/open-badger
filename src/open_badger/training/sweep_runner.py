@@ -78,6 +78,7 @@ class Layout:
         self.checkpoints = self.directory / "checkpoints"
 
     def snapshot(self, name: str) -> dict[str, Any] | None:
+        """Metadata of the named checkpoint snapshot (``best`` or ``final``), if written."""
         for path in sorted(self.checkpoints.glob(f"**/{name}/metadata.json")):
             return _read_json(path)
         return None
@@ -130,6 +131,7 @@ def _pooled(metrics: Mapping[str, float] | None, support: float) -> dict[str, fl
 
 
 def collect_result(plan: SweepPlan, experiment: ExperimentPlan) -> dict[str, Any]:
+    """Status, counts and best and final validation metrics of one experiment."""
     layout = Layout(plan, experiment)
     status = _status(layout)
     reported = _log_values(layout.log)
@@ -160,6 +162,7 @@ def collect_result(plan: SweepPlan, experiment: ExperimentPlan) -> dict[str, Any
 
 
 def write_results(plan: SweepPlan) -> list[dict[str, Any]]:
+    """Rebuild ``results.json`` and ``results.csv`` from every experiment."""
     rows = [collect_result(plan, e) for e in plan.experiments]
     _write_json(
         plan.output_root / "results.json",
@@ -244,6 +247,7 @@ def _run_process(command: list[str], log: Path) -> int:
 def run_experiment(
     plan: SweepPlan, experiment: ExperimentPlan, *, wandb: bool, force: bool
 ) -> dict[str, Any]:
+    """Write the experiment's job file and train it in a fresh process; returns its final status."""
     layout = Layout(plan, experiment)
     status = _status(layout)
     if force and layout.directory.exists():
@@ -301,6 +305,7 @@ def _preflight(plan: SweepPlan, selected: list[ExperimentPlan], *, resume: bool,
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Parser of ``scripts/run_sweep.py``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/sweeps/critic_scaling.yaml")
     parser.add_argument("--sweep", nargs="+", default=["all"], help="Sweep keys from the config (A, B) or 'all'.")
@@ -313,6 +318,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Plan the sweep, run the selected experiments one after another and write the results."""
     args = build_parser().parse_args(argv)
     plan = build_plan(args.config, REPO_ROOT)
     try:
