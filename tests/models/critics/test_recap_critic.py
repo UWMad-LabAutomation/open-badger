@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from open_badger.models import RECAPValueCritic
+from open_badger.models import RECAPCritic
 
 NUM_BINS = 201
 
@@ -50,7 +50,7 @@ class TinyBackbone(torch.nn.Module):
 
 
 def make_critic(**overrides):
-    model = RECAPValueCritic.__new__(RECAPValueCritic)
+    model = RECAPCritic.__new__(RECAPCritic)
     torch.nn.Module.__init__(model)
     model.config = {
         "finetuning": {
@@ -66,7 +66,7 @@ def make_critic(**overrides):
     model.dtype = torch.float32
     model.image_keys = ["observation.images.a", "observation.images.b"]
     model.image_size = None
-    model.prompt = RECAPValueCritic.default_prompt
+    model.prompt = RECAPCritic.default_prompt
     model.processor = FakeProcessor()
     model.train_mode = "full"
     model.strategy = "full_finetune"
@@ -515,7 +515,11 @@ def test_success_mass_metric_is_skipped_without_a_fixed_episode_length():
 
 
 def test_audit_reports_lora_coverage_and_a_clean_bill_of_health():
-    from open_badger.training.audit import format_report, summarize_optimizer, summarize_parameters
+    from open_badger.training.audit import (
+        format_report,
+        summarize_optimizer,
+        summarize_parameters,
+    )
 
     model = make_lora_critic(dtype=torch.bfloat16)
     model.config["finetuning"]["optimizer"]["lora_learning_rate"] = 1e-4
@@ -561,7 +565,7 @@ def test_audit_collapses_repeated_image_tokens_for_readable_prompts():
 
 
 def test_qwen_head_width_follows_head_hidden_dim():
-    model = RECAPValueCritic.__new__(RECAPValueCritic)
+    model = RECAPCritic.__new__(RECAPCritic)
     model.num_value_bins = NUM_BINS
 
     linear = model._make_value_head(2048, {})

@@ -34,8 +34,13 @@ from torch.utils.data import DataLoader, Subset
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from open_badger.data import OUTCOMES_RELATIVE_PATH, classes_to_returns, episode_sources, load_episode_records
-from open_badger.training.supervision_weights import PHASES, SupervisionWeighting
+from open_badger.data import (
+    OUTCOMES_RELATIVE_PATH,
+    classes_to_returns,
+    episode_sources,
+    load_episode_records,
+)
+from open_badger.models.critics.weighting import PHASES, SupervisionWeighting
 from open_badger.training.training import load_training_config
 from scripts.evaluate_factorized_critic import load_critic
 from scripts.train import _build_parser, _prepare_training_data

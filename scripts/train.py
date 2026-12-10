@@ -37,11 +37,11 @@ from open_badger.data import (
     split_validation_episodes,
 )
 from open_badger.logging import ExperimentLogger, default_run_name
+from open_badger.models.critics.weighting import phase_ratios
 from open_badger.training.checkpointing import TrainingCheckpointManager
-from open_badger.training.supervision_weights import phase_ratios
 from open_badger.training.training import (
-    build_model,
     build_lr_schedule,
+    build_model,
     build_optimizer,
     build_training_dataloader,
     evaluate,

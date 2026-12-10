@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import torch
+from synthetic_lerobot import SYNTHETIC_EPISODE_LENGTHS
 
 from open_badger.data import (
     OUTCOMES_RELATIVE_PATH,
@@ -15,8 +16,8 @@ from open_badger.data import (
     returns_to_classes,
 )
 from open_badger.training.training import build_training_dataloader
-from scripts import prepare_outcomes, train as train_script
-from synthetic_lerobot import SYNTHETIC_EPISODE_LENGTHS
+from scripts import prepare_outcomes
+from scripts import train as train_script
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_ROOT = REPO_ROOT / "datasets/molmoact2-droid-put-everything-in-box"
@@ -172,7 +173,7 @@ def test_critic_job_config_builds_labeled_dataset_through_train_script(
     assert validation_sets == {}
 
     assert isinstance(dataset, ReturnLabeledDataset)
-    assert model_config["model"]["name"] == "recap_value_critic"
+    assert model_config["model"]["name"] == "recap_critic"
     assert model_config["finetuning"]["selected_strategy"] == "head_only"
     assert len(dataset) == metadata.total_frames == SYNTHETIC_EPISODE_LENGTHS[1]
     shipped = ReturnConfig.from_mapping(model_config["value"])

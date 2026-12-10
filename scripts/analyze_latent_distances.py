@@ -41,8 +41,8 @@ from open_badger.analysis.distances import (  # noqa: E402
 )
 from open_badger.analysis.metrics import MetricConfig, observation_metrics  # noqa: E402
 from open_badger.analysis.pipeline import macro_timesteps, task_tables  # noqa: E402
-from open_badger.data.lerobot import observation_history_stride  # noqa: E402
 from open_badger.data.latents import LatentCache  # noqa: E402
+from open_badger.data.lerobot import observation_history_stride  # noqa: E402
 from open_badger.data.provenance import excluded_episodes  # noqa: E402
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records  # noqa: E402
 from open_badger.training.training import load_training_config  # noqa: E402
@@ -313,7 +313,10 @@ def run_metrics(setup: Setup, args: argparse.Namespace) -> None:
                 heatmap_frames=int(config["plots"]["heatmap_frames"]),
             )
             if (config.get("observations", {}) or {}).get("enabled", True) and not args.no_comparisons:
-                from open_badger.analysis.comparisons import DatasetFrames, make_comparisons
+                from open_badger.analysis.comparisons import (
+                    DatasetFrames,
+                    make_comparisons,
+                )
 
                 provider = provider or DatasetFrames(setup.data_config_for_frames())
                 comparison_paths[task] = make_comparisons(

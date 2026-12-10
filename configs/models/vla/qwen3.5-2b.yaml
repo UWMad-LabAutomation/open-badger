@@ -3,7 +3,7 @@
 # carried over from molmoact2.yaml.
 
 model:
-  name: recap_value_critic
+  name: recap_critic
   checkpoint:
     source: huggingface
     repo_id: Qwen/Qwen3.5-2B

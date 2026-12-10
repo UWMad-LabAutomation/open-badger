@@ -3,10 +3,10 @@ from pathlib import Path
 import pytest
 import torch
 
-from open_badger.training.supervision_weights import SupervisionWeighting, phase_ratios
+from open_badger.models.critics.weighting import SupervisionWeighting, phase_ratios
 from open_badger.training.training import load_training_config
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 JOB = REPO / "configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml"
 UNIFORM_JOB = REPO / "configs/training/train_vjepa_state_value_critic_uniform.yaml"
 TASKS = ["A", "B", "C"]
@@ -69,7 +69,7 @@ def test_summary_reports_each_task_and_the_normalizer():
 
 def test_divergence_weighted_job_matches_the_specification():
     model_config, data_config = load_training_config(JOB)
-    assert model_config["model"]["name"] == "vjepa_predictive_q_critic"
+    assert model_config["model"]["name"] == "latent_critic"
     assert model_config["input"]["use_actions"] is False
     assert data_config["source_filter"] is None
     value = model_config["value"]

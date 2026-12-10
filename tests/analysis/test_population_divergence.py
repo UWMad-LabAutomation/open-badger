@@ -2,8 +2,17 @@ import numpy as np
 import pytest
 import torch
 
-from open_badger.analysis.channels import AnalysisOptions, permutation_keys, task_half_assignment
-from open_badger.analysis.populations import GROUPS, build_population_plans, classify_episode, speed_summary
+from open_badger.analysis.channels import (
+    AnalysisOptions,
+    permutation_keys,
+    task_half_assignment,
+)
+from open_badger.analysis.populations import (
+    GROUPS,
+    build_population_plans,
+    classify_episode,
+    speed_summary,
+)
 from open_badger.analysis.reference import ReferenceAnalyzer, human_pair_statistics
 
 

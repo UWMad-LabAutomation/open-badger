@@ -260,7 +260,6 @@ def test_stage_data_is_a_dry_run_unless_submitted(tmp_path, capsys):
 
 
 def test_generated_train_command_is_accepted_by_train_py_and_is_valid_bash():
-    import shlex
     import subprocess
 
     from open_badger.launch.sagemaker import build_train_args

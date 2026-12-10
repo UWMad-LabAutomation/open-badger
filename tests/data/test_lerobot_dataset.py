@@ -3,11 +3,15 @@ from pathlib import Path
 
 import pytest
 import torch
-from torch.utils.data import DataLoader, Dataset
-
-from open_badger.data import DatasetMetadata, build_delta_timestamps, open_lerobot_dataset
-from open_badger.training.training import build_training_dataloader
 from synthetic_lerobot import SYNTHETIC_EPISODE_LENGTHS, synthetic_value
+from torch.utils.data import Dataset
+
+from open_badger.data import (
+    DatasetMetadata,
+    build_delta_timestamps,
+    open_lerobot_dataset,
+)
+from open_badger.training.training import build_training_dataloader
 
 REAL_DATASET_ROOT = (
     Path(__file__).resolve().parents[2] / "datasets/community_dataset_v3/00ri/so100_test"

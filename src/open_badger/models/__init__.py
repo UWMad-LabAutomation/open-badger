@@ -1,22 +1,30 @@
-from .registry import (
-    DINOv2ValueCritic,
-    Model,
-    ModelRegistry,
-    MolmoAct2,
-    RECAPValueCritic,
-    VJEPA21ValueCritic,
+"""Policies and critics, built by name through :class:`ModelRegistry`.
+
+Importing this package registers every model: ``base`` holds the registry, ``vla`` the policy adapters and
+``critics`` the value critics.
+"""
+
+from .base import Model, ModelRegistry
+from .critics import (
+    DINOv2ImageCritic,
+    FactorizedLatentCritic,
+    ImageCritic,
+    LatentCritic,
+    RECAPCritic,
     ValueCritic,
+    VJEPAImageCritic,
 )
-from .predictive_critic import VJEPAFactorizedCritic, VJEPAPredictiveQCritic
+from .vla import MolmoAct2
 
 __all__ = [
-    "DINOv2ValueCritic",
+    "DINOv2ImageCritic",
+    "FactorizedLatentCritic",
+    "ImageCritic",
+    "LatentCritic",
     "Model",
     "ModelRegistry",
     "MolmoAct2",
-    "RECAPValueCritic",
-    "VJEPA21ValueCritic",
-    "VJEPAFactorizedCritic",
-    "VJEPAPredictiveQCritic",
+    "RECAPCritic",
+    "VJEPAImageCritic",
     "ValueCritic",
 ]

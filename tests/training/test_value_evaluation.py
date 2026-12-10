@@ -1,7 +1,12 @@
 import numpy as np
 import pytest
 
-from scripts.evaluate_value_critic import generalization_gap, phase_tables, summarize, tables
+from scripts.evaluate_value_critic import (
+    generalization_gap,
+    phase_tables,
+    summarize,
+    tables,
+)
 
 TASKS = ["A", "B"]
 

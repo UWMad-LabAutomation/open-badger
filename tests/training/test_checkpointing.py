@@ -1,5 +1,5 @@
-import torch
 import pytest
+import torch
 
 from open_badger.training.checkpointing import TrainingCheckpointManager
 

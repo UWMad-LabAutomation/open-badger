@@ -2,7 +2,7 @@
 # image encoder, CLS + mean patch pooling per camera, concatenated, plus a linear value head.
 
 model:
-  name: dinov2_value_critic
+  name: dinov2_image_critic
   checkpoint:
     source: huggingface
     repo_id: facebook/dinov2-small

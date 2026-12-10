@@ -9,7 +9,7 @@ model:
   strategy: full_finetune
   overrides:
     model:
-      name: vjepa_factorized_critic
+      name: factorized_latent_critic
     input:
       use_actions: false
     value:

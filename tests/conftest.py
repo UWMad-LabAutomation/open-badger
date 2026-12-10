@@ -2,7 +2,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from synthetic_lerobot import SYNTHETIC_EPISODE_LENGTHS, SYNTHETIC_FPS, synthetic_value
 
 

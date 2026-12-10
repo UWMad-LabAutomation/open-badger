@@ -9,7 +9,7 @@ model:
   strategy: full_finetune
   overrides:
     model:
-      name: vjepa_factorized_critic
+      name: factorized_latent_critic
     value:
       # Longest labeled episode (1,050 frames): duration bins span [0, max_episode_length] steps.
       max_episode_length: 1050

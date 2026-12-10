@@ -51,7 +51,7 @@ finetuning:
 variants:
   value_critic:
     model:
-      name: vjepa2_value_critic
+      name: vjepa_image_critic
 
     training:
       epochs: 4
@@ -89,7 +89,7 @@ variants:
 
   predictive:
     model:
-      name: vjepa_predictive_q_critic
+      name: latent_critic
 
     training:
       epochs: 5

@@ -23,7 +23,11 @@ from open_badger.training.audit import (
     summarize_optimizer,
     summarize_parameters,
 )
-from open_badger.training.training import build_model, build_optimizer, build_training_dataloader
+from open_badger.training.training import (
+    build_model,
+    build_optimizer,
+    build_training_dataloader,
+)
 
 
 def main() -> int:

@@ -12,16 +12,16 @@ import torch
 from torch import nn
 
 from open_badger.models import (
-    DINOv2ValueCritic,
+    DINOv2ImageCritic,
+    ImageCritic,
     ModelRegistry,
-    VJEPA21ValueCritic,
     ValueCritic,
+    VJEPAImageCritic,
+    vjepa,
 )
-from open_badger.models.registry import ImageEncoderValueCritic
-from open_badger.models import vjepa
 from open_badger.training.training import load_training_config
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 NUM_BINS = 11
 KEYS = ["cam.a", "cam.b"]
 
@@ -37,7 +37,7 @@ class TinyEncoder(nn.Module):
         return self.proj(x.flatten(2).transpose(1, 2))[:, :5]
 
 
-class TinyCritic(ImageEncoderValueCritic):
+class TinyCritic(ImageCritic):
     model_name = "tiny_image_critic"
 
     def load_encoder(self, checkpoint_config):
@@ -84,9 +84,9 @@ def batch(size=3, dtype=torch.float32, height=8, width=6):
 
 
 def test_critics_are_registered_value_critics():
-    assert ModelRegistry.get("dinov2_value_critic") is DINOv2ValueCritic
-    assert ModelRegistry.get("vjepa2_value_critic") is VJEPA21ValueCritic
-    assert issubclass(DINOv2ValueCritic, ValueCritic) and issubclass(VJEPA21ValueCritic, ValueCritic)
+    assert ModelRegistry.get("dinov2_value_critic") is DINOv2ImageCritic
+    assert ModelRegistry.get("vjepa2_value_critic") is VJEPAImageCritic
+    assert issubclass(DINOv2ImageCritic, ValueCritic) and issubclass(VJEPAImageCritic, ValueCritic)
 
 
 def test_preprocess_stacks_resizes_and_normalizes_cameras():
@@ -191,9 +191,9 @@ def test_dinov2_critic_pools_cls_and_mean_patch_tokens(monkeypatch):
         )
     )
     monkeypatch.setattr(Dinov2Model, "from_pretrained", classmethod(lambda cls, *a, **k: tiny))
-    settings = config(model={"name": "dinov2_value_critic", "checkpoint": {"repo_id": "facebook/dinov2-small"}})
+    settings = config(model={"name": "dinov2_image_critic", "checkpoint": {"repo_id": "facebook/dinov2-small"}})
     settings["input"] = {"image_size": [28, 28]}
-    model = DINOv2ValueCritic(settings)
+    model = DINOv2ImageCritic(settings)
     pixels = torch.randn(2, 3, 28, 28)
 
     features = model.encode(pixels)
@@ -220,8 +220,8 @@ class FakeClipEncoder(nn.Module):
 def test_vjepa_critic_feeds_one_frame_clips_and_mean_pools_patch_tokens(monkeypatch):
     encoder = FakeClipEncoder()
     monkeypatch.setattr(vjepa, "load_vjepa2_1_encoder", lambda checkpoint: encoder)
-    settings = config(model={"name": "vjepa2_value_critic", "checkpoint": {"revision": "abc"}})
-    model = VJEPA21ValueCritic(settings)
+    settings = config(model={"name": "vjepa_image_critic", "checkpoint": {"revision": "abc"}})
+    model = VJEPAImageCritic(settings)
     pixels = torch.randn(4, 3, 8, 6)
 
     features = model.encode(pixels)
@@ -303,8 +303,8 @@ def test_vjepa_source_is_downloaded_once_and_unpacked_without_the_top_directory(
 
 @pytest.mark.parametrize(
     ("job", "name"),
-    [("train_dinov2_critic.yaml", "dinov2_value_critic"),
-     ("train_vjepa2_critic.yaml", "vjepa2_value_critic")],
+    [("train_dinov2_critic.yaml", "dinov2_image_critic"),
+     ("train_vjepa2_critic.yaml", "vjepa_image_critic")],
 )
 @pytest.mark.parametrize("strategy", ["head_only", "full_finetune"])
 def test_training_configs_compose_for_both_strategies(job, name, strategy):
@@ -318,7 +318,12 @@ def test_training_configs_compose_for_both_strategies(job, name, strategy):
 
 
 def test_training_loop_validation_and_schedule_work_with_an_encoder_critic():
-    from open_badger.training.training import build_lr_schedule, build_optimizer, evaluate, train
+    from open_badger.training.training import (
+        build_lr_schedule,
+        build_optimizer,
+        evaluate,
+        train,
+    )
 
     settings = config("head_only")
     model = TinyCritic(settings)

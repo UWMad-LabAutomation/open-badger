@@ -249,7 +249,6 @@ def check_alignment(
     per_task: int = 6,
 ) -> int:
     """Compare merged-video frames with the source videos for episodes spread across each task."""
-    import torch
     from torchcodec.decoders import VideoDecoder
 
     info = json.loads((root / "meta" / "info.json").read_text())

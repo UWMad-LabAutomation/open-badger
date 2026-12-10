@@ -2,7 +2,12 @@ import json
 
 import torch
 
-from scripts.train import _code_revision, _composition, _run_manifest, _write_run_manifest
+from scripts.train import (
+    _code_revision,
+    _composition,
+    _run_manifest,
+    _write_run_manifest,
+)
 
 RECORDS = {
     0: {"task": "A", "source": "human", "success": True},

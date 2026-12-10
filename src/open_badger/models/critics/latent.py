@@ -1,4 +1,4 @@
-"""Distributional Q critic over cached V-JEPA latents with an auxiliary future-latent decoder."""
+"""Distributional critics over cached V-JEPA latents: Q(o, a) or V(o), plus a factorized variant."""
 
 from __future__ import annotations
 
@@ -19,76 +19,17 @@ from open_badger.data.returns import (
     reconstruct_return,
     returns_to_classes,
 )
-from open_badger.models.registry import ModelRegistry, ValueCritic
-from open_badger.training.supervision_weights import PHASES, SupervisionWeighting
+from open_badger.models.base import ModelRegistry
+from open_badger.models.critics.base import ValueCritic
+from open_badger.models.critics.layers import Attention, Block, parameter_table
+from open_badger.models.critics.weighting import PHASES, SupervisionWeighting
 
 # Order of the non-visual tokens; also the type-embedding index of each kind.
 LATENT, READOUT, TASK, STATE, ACTION = range(5)
 
 
-class Attention(nn.Module):
-    def __init__(self, width: int, heads: int) -> None:
-        super().__init__()
-        if width % heads:
-            raise ValueError("predictive.width must be divisible by predictive.heads.")
-        self.heads = heads
-        self.q = nn.Linear(width, width, bias=False)
-        self.k = nn.Linear(width, width, bias=False)
-        self.v = nn.Linear(width, width, bias=False)
-        self.out = nn.Linear(width, width, bias=False)
-
-    def forward(
-        self, x: torch.Tensor, context: torch.Tensor, keep: torch.Tensor | None = None
-    ) -> torch.Tensor:
-        batch, queries, width = x.shape
-
-        def split(t: torch.Tensor) -> torch.Tensor:
-            return t.view(t.shape[0], t.shape[1], self.heads, -1).transpose(1, 2)
-
-        mask = None if keep is None else keep[:, None, None, :]
-        out = F.scaled_dot_product_attention(
-            split(self.q(x)), split(self.k(context)), split(self.v(context)), attn_mask=mask
-        )
-        return self.out(out.transpose(1, 2).reshape(batch, queries, width))
-
-
-class SwiGLU(nn.Module):
-    def __init__(self, width: int, hidden: int) -> None:
-        super().__init__()
-        self.gate = nn.Linear(width, hidden, bias=False)
-        self.up = nn.Linear(width, hidden, bias=False)
-        self.down = nn.Linear(hidden, width, bias=False)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.down(F.silu(self.gate(x)) * self.up(x))
-
-
-class Block(nn.Module):
-    """Self-attention over the latent tokens, cross-attention to the visual tokens, SwiGLU."""
-
-    def __init__(self, width: int, heads: int, ffn_dim: int, dropout: float) -> None:
-        super().__init__()
-        self.self_norm = nn.RMSNorm(width)
-        self.self_attn = Attention(width, heads)
-        self.cross_norm = nn.RMSNorm(width)
-        self.context_norm = nn.RMSNorm(width)
-        self.cross_attn = Attention(width, heads)
-        self.ffn_norm = nn.RMSNorm(width)
-        self.ffn = SwiGLU(width, ffn_dim)
-        self.dropout = nn.Dropout(dropout)
-
-    def forward(self, x: torch.Tensor, visual: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
-        h = self.self_norm(x)
-        x = x + self.dropout(self.self_attn(h, h, keep))
-        x = x + self.dropout(self.cross_attn(self.cross_norm(x), self.context_norm(visual)))
-        return x + self.dropout(self.ffn(self.ffn_norm(x)))
-
-
-def _table(*shape: int) -> nn.Parameter:
-    return nn.Parameter(torch.randn(*shape) * 0.02)
-
-
-class VJEPAPredictiveQCritic(ValueCritic):
+@ModelRegistry.register(aliases=("vjepa_predictive_q_critic",))
+class LatentCritic(ValueCritic):
     """Q(o, a) over frozen V-JEPA 2.1 clip latents, robot state history, the action chunk and task.
 
     Inputs come from :class:`open_badger.data.LatentWindowDataset`. Learned latent tokens and a Q
@@ -97,7 +38,7 @@ class VJEPAPredictiveQCritic(ValueCritic):
     future clip's latents from the shared tokens; it never feeds back into Q.
     """
 
-    model_name = "vjepa_predictive_q_critic"
+    model_name = "latent_critic"
 
     def build_network(self) -> None:
         data_config = self.config.get("data", {}) or {}
@@ -147,17 +88,17 @@ class VJEPAPredictiveQCritic(ValueCritic):
 
         self.visual_proj = nn.Linear(self.embed_dim, width)
         self.visual_pos = nn.ParameterList(
-            [_table(cameras, width), _table(self.grid[0], width), _table(self.grid[1], width), _table(self.grid[2], width)]
+            [parameter_table(cameras, width), parameter_table(self.grid[0], width), parameter_table(self.grid[1], width), parameter_table(self.grid[2], width)]
         )
         self.state_proj = nn.Linear(state_dim, width)
-        self.state_pos = _table(self.history_steps, width)
+        self.state_pos = parameter_table(self.history_steps, width)
         if self.use_actions:
             self.action_proj = nn.Linear(action_dim, width)
-            self.action_pos = _table(self.horizon, width)
+            self.action_pos = parameter_table(self.horizon, width)
         self.task_embed = nn.Embedding(len(self.task_names), width)
-        self.latents = _table(int(predictive.get("num_latents", 128)), width)
-        self.readout = _table(1, width)
-        self.type_embed = _table(5, width)
+        self.latents = parameter_table(int(predictive.get("num_latents", 128)), width)
+        self.readout = parameter_table(1, width)
+        self.type_embed = parameter_table(5, width)
         self.blocks = nn.ModuleList(
             Block(width, heads, int(predictive.get("ffn_dim", 1152)), float(predictive.get("dropout", 0.1)))
             for _ in range(int(predictive.get("depth", 4)))
@@ -167,7 +108,7 @@ class VJEPAPredictiveQCritic(ValueCritic):
         self.value_softmax = nn.Softmax(dim=-1)
 
         self.future_pos = nn.ParameterList(
-            [_table(cameras, width), _table(self.grid[0], width), _table(self.grid[1], width), _table(self.grid[2], width)]
+            [parameter_table(cameras, width), parameter_table(self.grid[0], width), parameter_table(self.grid[1], width), parameter_table(self.grid[2], width)]
         )
         self.decoder_norm = nn.RMSNorm(width)
         self.decoder_attn = Attention(width, heads)
@@ -419,7 +360,8 @@ class VJEPAPredictiveQCritic(ValueCritic):
         return "critic"
 
 
-class VJEPAFactorizedCritic(VJEPAPredictiveQCritic):
+@ModelRegistry.register(aliases=("vjepa_factorized_critic",))
+class FactorizedLatentCritic(LatentCritic):
     """The predictive critic with a duration head and a failure head in place of the Q head.
 
     ``value_head`` is a distribution over the steps left in the episode, on ``value.num_bins`` bins
@@ -429,7 +371,7 @@ class VJEPAFactorizedCritic(VJEPAPredictiveQCritic):
     the supervised loss (duration plus weighted outcome) without the prediction term.
     """
 
-    model_name = "vjepa_factorized_critic"
+    model_name = "factorized_latent_critic"
 
     def build_network(self) -> None:
         super().build_network()
@@ -585,7 +527,3 @@ class VJEPAFactorizedCritic(VJEPAPredictiveQCritic):
             "outputs": outputs,
             "metrics": self._normalize_metrics(metrics),
         }
-
-
-ModelRegistry.register("vjepa_predictive_q_critic")(VJEPAPredictiveQCritic)
-ModelRegistry.register("vjepa_factorized_critic")(VJEPAFactorizedCritic)

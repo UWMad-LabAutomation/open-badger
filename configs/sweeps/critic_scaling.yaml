@@ -35,7 +35,7 @@ shared:
 
 # Checked against the composed job of every experiment; a mismatch stops planning.
 require:
-  model.name: vjepa_predictive_q_critic
+  model.name: latent_critic
   value.failure_penalty: 1050.0
   value.max_episode_length: 1050
   value.step_penalty: 1.0

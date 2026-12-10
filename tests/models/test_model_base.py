@@ -1,9 +1,8 @@
-from types import SimpleNamespace
 
 import pytest
 import torch
 
-from open_badger.models import Model, ModelRegistry, MolmoAct2, RECAPValueCritic
+from open_badger.models import Model, ModelRegistry, MolmoAct2, RECAPCritic
 
 
 class DummyModel(Model):
@@ -132,4 +131,4 @@ def test_model_requires_preprocess_and_loss_hooks():
 
 
 def test_recap_value_critic_is_registered():
-    assert ModelRegistry.get("recap_value_critic") is RECAPValueCritic
+    assert ModelRegistry.get("recap_value_critic") is RECAPCritic

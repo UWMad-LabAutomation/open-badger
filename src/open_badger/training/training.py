@@ -17,7 +17,7 @@ from torch.optim import Optimizer
 from torch.utils.data import DataLoader, Dataset, RandomSampler, SequentialSampler, Subset
 
 from open_badger.data.schema import DatasetMetadata
-from open_badger.models.registry import Model, ModelRegistry
+from open_badger.models import Model, ModelRegistry
 from open_badger.logging import MetricLogger
 
 
