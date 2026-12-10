@@ -1,0 +1,41 @@
+# GR00T N1.5 post-training image: the robocasa-benchmark Isaac-GR00T fork at a pinned commit plus Open Badger's groot package.
+# Separate from the critic image because the fork pins torch 2.5.1, transformers 4.51.3 and numpy 1.26.
+#   docker build -f tools/docker/Dockerfile.groot -t open-badger:groot .
+
+FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-devel
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    GROOT_ROOT=/opt/Isaac-GR00T
+
+ARG GROOT_COMMIT=9d7d7a9eb7ad30bd8ce30448d9ab53a918b45b10
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ffmpeg build-essential ca-certificates libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN git clone https://github.com/robocasa-benchmark/Isaac-GR00T.git "$GROOT_ROOT" \
+    && git -C "$GROOT_ROOT" checkout "$GROOT_COMMIT"
+
+# The fork's pinned dependencies without the packages its training and evaluation code never import
+# (tensorflow, tianshou, onnx, pytorch3d).
+RUN pip install --upgrade pip setuptools wheel \
+    && pip install \
+        numpy==1.26.4 albumentations==1.4.18 av==12.3.0 dm_tree==0.1.8 einops==0.8.1 gymnasium==1.0.0 h5py \
+        imageio==2.34.2 kornia==0.7.4 matplotlib==3.10.0 numpydantic==1.6.7 opencv_python_headless==4.11.0.86 \
+        pandas==2.2.3 pydantic==2.10.6 PyYAML==6.0.2 timm==1.0.14 tqdm==4.67.1 transformers==4.51.3 diffusers==0.30.2 \
+        typing_extensions==4.12.2 pyarrow fastparquet==2024.11.0 wandb accelerate tyro peft==0.17.0 pyzmq \
+        torch==2.5.1 torchvision==0.20.1 pytest \
+    && pip install --no-deps -e "$GROOT_ROOT"
+
+# Compiles against the CUDA toolkit of the base image; takes a while.
+RUN pip install --no-build-isolation flash-attn==2.7.1.post4
+
+WORKDIR /workspace/open-badger
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+COPY configs/ ./configs/
+RUN pip install --no-deps -e .
+
+CMD ["bash"]

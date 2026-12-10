@@ -1,0 +1,70 @@
+# GR00T N1.5 post-training on the fixed subset of three RoboCasa tasks (badger groot train --mode sl|recap|recap_plus).
+# One config for all three objectives: only --mode differs. SL trains on the subset's successes, RECAP and RECAP+ on all of it.
+
+output_root: outputs/groot
+
+model:
+  # Official RoboCasa365 PretrainAll checkpoint (80k steps). All experiments start from this exact revision.
+  # Set `path` to use a local copy of the checkpoint directory instead.
+  path: null
+  repo: robocasa/robocasa365_checkpoints
+  revision: c484448aba1a9b60a04c9b0ca117241518ea69f3
+  subfolder: gr00t_n1-5/foundation_model_learning/pretraining/checkpoint-80000
+
+data:
+  # GR00T-format LeRobot copies of the tasks (modality.json, three cameras, 16-step actions).
+  datasets:
+    PickPlaceCounterToCabinet: datasets/robocasa/pretrain_atomic/PickPlaceCounterToCabinet/lerobot_old
+    CoffeeSetupMug: datasets/robocasa/pretrain_atomic/CoffeeSetupMug/lerobot_old
+    OpenDrawer: datasets/robocasa/pretrain_atomic/OpenDrawer/lerobot_old
+  subset: outputs/groot/subset.json                              # badger groot subset
+  labels: outputs/advantage_labels/advantage_labels.parquet      # badger analyze advantages (final uniform V(s) critic only)
+  value_source: state_value
+  video_backend: opencv
+
+labels:
+  # A(t) = R(t:t+16) + V(t+16) - V(t); I = 1[A > epsilon_task] (return units, one return bin is 10.5).
+  # Per-task 60th percentile of the autonomous rollout advantages of the subset (outputs/groot/advantage_audit).
+  epsilon:
+    PickPlaceCounterToCabinet: 5.21
+    CoffeeSetupMug: 5.28
+    OpenDrawer: 4.40
+  # Human demonstrations are always positive (the RECAP paper fixes the indicator to True for demonstrations).
+  human: positive
+  # Divergence onsets in frames; checked against the advantage table.
+  onsets:
+    PickPlaceCounterToCabinet: 32
+    CoffeeSetupMug: 128
+    OpenDrawer: 224
+  # RECAP+ weight of the conditioned loss by chunk position relative to the onset. RECAP ignores it.
+  chunk_weights:
+    before: 0.25
+    crossing: 1.0
+    after: 1.0
+    no_onset: 1.0
+
+objective:
+  alpha: 1.0   # weight of the advantage-conditioned flow-matching term
+
+optimization:
+  seed: 42
+  micro_batch_size: 8
+  grad_accumulation: 16         # effective batch 128, as in the official recipe
+  max_steps: 500
+  learning_rate: 1.0e-5         # official fine-tuning uses 3e-5 on 60k steps; ours has ~100x fewer samples
+  weight_decay: 1.0e-5
+  warmup_ratio: 0.05
+  betas: [0.95, 0.999]
+  eps: 1.0e-8
+  max_grad_norm: 1.0
+
+checkpointing:
+  save_steps: 250
+  save_total_limit: 2
+  logging_steps: 10
+
+dataloader:
+  num_workers: 8
+
+logging:
+  wandb_project: open-badger-groot

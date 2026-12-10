@@ -13,6 +13,7 @@ Open Badger trains robot policies and the value critics that score them. Two tra
 | Models: registry, MolmoAct2, RECAP, image and latent critics, return conventions, loss weighting | [docs/models.md](docs/models.md) |
 | Training: configs, data preparation, running and resuming, metrics, evaluation, sweeps, cloud jobs | [docs/training.md](docs/training.md) |
 | Analysis: latent distances, outcome divergence, offline advantage labels | [docs/analysis.md](docs/analysis.md) |
+| GR00T N1.5 post-training (SL, RECAP, RECAP+), advantage thresholds, simulation evaluation plan | [docs/groot.md](docs/groot.md) |
 | Experiments: status, results, open questions and the final state-value critic | [docs/experiments.md](docs/experiments.md) |
 | What the 2026-12 refactor renamed, moved and removed | [docs/changes.md](docs/changes.md) |
 | Tests | [tests/README.md](tests/README.md) |
@@ -53,6 +54,7 @@ src/open_badger/
 ├── training/                  Training loop, datasets, checkpointing, run manifest, run driver, sweeps, audit
 ├── evaluation/                Critic loading, metrics, value, factorized and action-sensitivity evaluations
 ├── analysis/                  common.py, distances/, divergence/, advantages/
+├── groot/                     GR00T N1.5 SL, RECAP and RECAP+: subset, labels, objectives, trainer
 ├── launch/                    SageMaker job specs and the cloud job CLI
 └── logging/                   Console, TensorBoard and W&B logging
 tests/                         CPU contract tests, mirroring src/open_badger
