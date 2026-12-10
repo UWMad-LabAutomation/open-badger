@@ -4,7 +4,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from open_badger.data import robocasa as convert
+from open_badger.data import robocasa
 
 
 def write_episode(task_root, index, success_flags, nested=False):
@@ -35,7 +35,7 @@ def test_first_success_frame_handles_scalar_and_nested_flags(tmp_path):
 
     paths = [tmp_path / "data" / "chunk-000" / f"episode_{i:06d}.parquet" for i in range(3)]
 
-    assert [convert.first_success_frame(p) for p in paths] == [2, 2, None]
+    assert [robocasa.first_success_frame(p) for p in paths] == [2, 2, None]
 
 
 def test_outcomes_record_success_first_success_frame_and_episode_metadata(tmp_path):
@@ -44,7 +44,7 @@ def test_outcomes_record_success_first_success_frame_and_episode_metadata(tmp_pa
         (False, [False, False, False, False], 4),
     ])
 
-    outcomes = convert.build_episode_outcomes(root)
+    outcomes = robocasa.build_episode_outcomes(root)
 
     assert outcomes[0] == {"success": True, "first_success_frame": 1, "source": "rollout",
                            "policy": "p", "layout_id": 1, "style_id": 2, "length": 3,
@@ -56,26 +56,26 @@ def test_outcomes_reject_a_success_flag_that_disagrees_with_the_frames(tmp_path)
     root = write_task(tmp_path, "TaskA", [(True, [False, False], 2)])
 
     with pytest.raises(ValueError, match="disagrees"):
-        convert.build_episode_outcomes(root)
+        robocasa.build_episode_outcomes(root)
 
 
 def test_merged_outcomes_offset_episode_indices_in_task_order():
     first = {0: {"success": True}, 1: {"success": False}}
     second = {0: {"success": False}, 1: {"success": True}, 2: {"success": True}}
 
-    merged = convert.merge_outcomes([("A", first), ("B", second)])
+    merged = robocasa.merge_outcomes([("A", first), ("B", second)])
 
     assert sorted(merged) == [0, 1, 2, 3, 4]
     assert (merged[2]["task"], merged[2]["source_episode_index"]) == ("B", 0)
     assert merged[4]["success"] is True and merged[1]["task"] == "A"
     with pytest.raises(ValueError, match="indices"):
-        convert.merge_outcomes([("C", {0: {}, 2: {}})])
+        robocasa.merge_outcomes([("C", {0: {}, 2: {}})])
 
 
 def test_written_outcomes_load_with_the_critic_loader(tmp_path):
     from open_badger.data.returns import load_episode_outcomes
 
-    path = convert.write_outcomes(tmp_path, {0: {"success": True}, 1: {"success": False}})
+    path = robocasa.write_outcomes(tmp_path, {0: {"success": True}, 1: {"success": False}})
 
     assert load_episode_outcomes(path) == {0: True, 1: False}
 
@@ -109,17 +109,17 @@ def write_gapped_task(tmp_path, kept=(0, 1, 3), lengths=(2, 3, 4)):
 
 
 def test_gapped_episode_numbers_are_detected(tmp_path):
-    assert not convert.is_contiguous(write_gapped_task(tmp_path))
-    assert convert.is_contiguous(write_task(tmp_path, "Clean", [(True, [True], 1)]))
+    assert not robocasa.is_contiguous(write_gapped_task(tmp_path))
+    assert robocasa.is_contiguous(write_task(tmp_path, "Clean", [(True, [True], 1)]))
 
 
 def test_contiguous_copy_renumbers_episodes_frame_index_files_and_stats(tmp_path):
     src = write_gapped_task(tmp_path)
 
-    dst = convert.make_contiguous_copy(src, tmp_path / "fixed")
+    dst = robocasa.make_contiguous_copy(src, tmp_path / "fixed")
 
-    assert convert.is_contiguous(dst)
-    episodes = convert.read_episodes(dst)
+    assert robocasa.is_contiguous(dst)
+    episodes = robocasa.read_episodes(dst)
     assert [e["original_episode_index"] for e in episodes] == [0, 1, 3]
     tables = [pq.read_table(dst / "data" / "chunk-000" / f"episode_{i:06d}.parquet").to_pydict()
               for i in range(3)]
@@ -140,10 +140,10 @@ def test_already_converted_task_gets_its_outcomes_rebuilt_from_the_v21_original(
     converted = task / "lerobot"
     (converted / "meta").mkdir(parents=True)
     (converted / "meta" / "info.json").write_text(json.dumps({"codebase_version": "v3.0"}))
-    convert.write_outcomes(converted, {0: {"success": False}})
+    robocasa.write_outcomes(converted, {0: {"success": False}})
     write_task(task, "lerobot_old", [(True, [False, True], 2)])
 
-    outcomes, root = convert.convert_task("Task", converted)
+    outcomes, root = robocasa.convert_task("Task", converted)
 
     assert root == converted and outcomes[0]["first_success_frame"] == 1 and "split" in outcomes[0]
     written = json.loads((converted / "meta" / "episode_outcomes.json").read_text())["episodes"]
@@ -166,11 +166,11 @@ def test_each_episode_gets_its_own_linked_video_with_zero_offsets(tmp_path):
     outcomes = {i: {"task": "T", "source_episode_index": i, "length": n} for i, n in enumerate((30, 40, 20))}
     source = tmp_path / "src"
     for i in range(3):
-        video = convert.source_video(source, "cam", i)
+        video = robocasa.source_video(source, "cam", i)
         video.parent.mkdir(parents=True, exist_ok=True)
         video.write_bytes(f"v{i}".encode())
 
-    convert.split_videos(root, outcomes, {"T": source})
+    robocasa.split_videos(root, outcomes, {"T": source})
 
     paths = [root / "videos" / "cam" / f"chunk-{i // 2:03d}" / f"file-{i % 2:03d}.mp4" for i in range(3)]
     assert [p.read_bytes() for p in paths] == [b"v0", b"v1", b"v2"]

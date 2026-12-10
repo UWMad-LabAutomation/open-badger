@@ -928,7 +928,7 @@ def run_report(setup: PopulationSetup) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Parser of ``scripts/analyze_all_episode_divergence.py``."""
+    """Parser of ``scripts/analyze_divergence.py``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/analysis/divergence.yaml")
     parser.add_argument("--stage", nargs="+", choices=(*STAGES, "all"), help="Stages to run (default: the config's stages).")

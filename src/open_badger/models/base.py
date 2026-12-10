@@ -241,20 +241,14 @@ class ModelRegistry:
     def register(
         cls,
         name: str | None = None,
-        *,
-        aliases: tuple[str, ...] = (),
     ) -> Callable[[type[Model]], type[Model]]:
-        """Class decorator registering a model under ``name`` (default: its ``model_name``).
-
-        ``aliases`` are former names kept so configs and checkpoints written under them still load.
-        """
+        """Class decorator registering a model under ``name`` (default: its ``model_name``)."""
 
         def decorator(model_cls: type[Model]) -> type[Model]:
             if not issubclass(model_cls, Model):
                 raise TypeError(f"{model_cls.__name__} must subclass Model.")
             primary = name or getattr(model_cls, "model_name", model_cls.__name__)
-            for registry_name in (primary, *aliases):
-                cls._registry[cls._normalize_name(registry_name)] = model_cls
+            cls._registry[cls._normalize_name(primary)] = model_cls
             return model_cls
 
         return decorator
@@ -265,12 +259,12 @@ class ModelRegistry:
 
     @classmethod
     def available_models(cls) -> list[str]:
-        """Sorted normalized names and aliases of every registered model."""
+        """Sorted normalized names of every registered model."""
         return sorted(cls._registry)
 
     @classmethod
     def get(cls, name: str) -> type[Model]:
-        """Model class registered under ``name`` or one of its aliases; raises ``KeyError`` for an unknown name."""
+        """Model class registered under ``name``; raises ``KeyError`` for an unknown name."""
         normalized_name = cls._normalize_name(name)
         if normalized_name not in cls._registry:
             available = ", ".join(cls.available_models()) or "none"

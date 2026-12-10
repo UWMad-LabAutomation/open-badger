@@ -84,8 +84,8 @@ def batch(size=3, dtype=torch.float32, height=8, width=6):
 
 
 def test_critics_are_registered_value_critics():
-    assert ModelRegistry.get("dinov2_value_critic") is DINOv2ImageCritic
-    assert ModelRegistry.get("vjepa2_value_critic") is VJEPAImageCritic
+    assert ModelRegistry.get("dinov2_image_critic") is DINOv2ImageCritic
+    assert ModelRegistry.get("vjepa_image_critic") is VJEPAImageCritic
     assert issubclass(DINOv2ImageCritic, ValueCritic) and issubclass(VJEPAImageCritic, ValueCritic)
 
 

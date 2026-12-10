@@ -10,7 +10,7 @@ A job in `configs/training/` names a model file, a data file and a fine-tuning s
 
 | Job | What it is |
 |---|---|
-| `vla/molmoact2.yaml` | MolmoAct2 supervised fine-tuning (`configs/data/data_reader.yaml`) |
+| `vla/molmoact2.yaml` | MolmoAct2 supervised fine-tuning (`configs/data/lerobot.yaml`) |
 | `critics/recap/qwen3.5-2b.yaml` | RECAP critic on Qwen3.5-2B |
 | `critics/image/dinov2.yaml`, `critics/image/vjepa2.yaml` | Pooled single-frame image critics |
 | `critics/latent/q_critic.yaml` | Reference 17-task Q critic: penalty 1200, support [-2400, 0], batch 32, validation every 500. Keep it unchanged for reproducibility. |
@@ -24,12 +24,13 @@ A job in `configs/training/` names a model file, a data file and a fine-tuning s
 Composition (`open_badger.config.load_training_config`):
 
 - `model.variant`: a model file may hold shared settings plus named `variants`. `vjepa2.1-vitb.yaml` has
-  `value_critic` (the pooled image critic) and `predictive` (the latent critics).
+  `image` (the pooled image critic) and `latent` (the latent critics). The latent critics' transformer settings are
+  in the model config's `latent` block.
 - `model.overrides` and `data.overrides` are deep-merged on top of the model and data files. Lists are replaced, not
   merged. This lets one variant serve several jobs, which differ by a few lines.
 - Relative `config:` paths are resolved from the job file.
 
-Settings shared by the RoboCasa latent critics (`configs/data/robocasa_predictive_critic.yaml` and
+Settings shared by the RoboCasa latent critics (`configs/data/robocasa_latents.yaml` and
 `vjepa2.1-vitb.yaml`):
 
 - 256 px, cameras `robot0_agentview_left/right` and `robot0_eye_in_hand`.
@@ -64,9 +65,9 @@ RoboCasa, 17 tasks, from the `pretrain_atomic` release (one `<Task>/lerobot` dir
 # convert to v3.0, merge, write outcomes (CPU; output is root-owned when written from docker)
 ./container.sh run python3 scripts/convert_robocasa.py --source datasets/robocasa/pretrain_atomic --output datasets/robocasa-atomic-17
 # fixed test split and train-only q01/q99 (refuses to overwrite without --force)
-./container.sh run python3 scripts/prepare_critic_split.py --root datasets/robocasa-atomic-17
+./container.sh run python3 scripts/make_critic_split.py --root datasets/robocasa-atomic-17
 # latent cache (GPU, about 255 GB at 256 px)
-./container.sh run python3 scripts/cache_vjepa_latents.py --config configs/training/critics/latent/q_critic.yaml
+./container.sh run python3 scripts/encode_latents.py --config configs/training/critics/latent/q_critic.yaml
 ```
 
 About the data:
@@ -103,13 +104,13 @@ docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --
 - Data loader workers pass whole batches through shared memory. Batch 64 with both clips is about 0.3 GB, so 4
   workers need `--shm-size` of at least 4g.
 - Smoke tests: `--vla-smoke-test` runs a one-batch forward and loss. `--vla-inference-smoke-test` runs a one-batch
-  action prediction. The old names `--smoke-test` and `--inference-smoke-test` are still accepted.
+  action prediction.
 - `scripts/audit_model.py` (same arguments) prints trainable parameters, precision, optimizer groups and model
   inputs before a run, without a forward pass.
 
 ### Updates, checkpoints and resuming
 
-- `--max-updates` (alias `--max-steps`) is the target number of optimizer updates. `--epochs`, or `training.epochs`
+- `--max-updates` is the target number of optimizer updates. `--epochs`, or `training.epochs`
   in the config, converts epochs to updates. One epoch is `ceil(frames / batch_size)` batches; the loader reshuffles
   at each epoch boundary.
 - **Rolling checkpoints.** A checkpoint is saved every `training.checkpointing.save_every_steps` updates and at the
@@ -183,9 +184,9 @@ The evaluation scripts run on the GPU, against a checkpoint directory, on `--spl
 (`open_badger.evaluation`):
 
 ```bash
-scripts/evaluate_value_critic.py --config <job.yaml> --checkpoint <dir>/best --split valid
-scripts/evaluate_factorized_critic.py --config <job.yaml> --checkpoint <dir>/best --split test --wandb
-scripts/evaluate_action_sensitivity.py --config <job.yaml> --checkpoint <dir>/best --split test --wandb
+scripts/evaluate_value.py --config <job.yaml> --checkpoint <dir>/best --split valid
+scripts/evaluate_factorized.py --config <job.yaml> --checkpoint <dir>/best --split test --wandb
+scripts/evaluate_sensitivity.py --config <job.yaml> --checkpoint <dir>/best --split test --wandb
 ```
 
 - **`value`.** Unweighted scores per task, timestep, source, outcome and divergence phase, plus the gap between

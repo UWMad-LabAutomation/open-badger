@@ -1,4 +1,4 @@
-# MolmoAct2 DROID put-everything-in-box (40 episodes, 30 Hz) for the predictive Q critic.
+# MolmoAct2 DROID put-everything-in-box (40 episodes, 30 Hz) for the latent Q critic.
 
 source:
   backend: local
@@ -10,7 +10,7 @@ source:
   video_backend: null
   download_videos: true
 
-# No test episodes (scripts/prepare_critic_split.py --fraction 0); statistics come from the train split.
+# No test episodes (scripts/make_critic_split.py --fraction 0); statistics come from the train split.
 split:
   path: datasets/molmoact2-droid-put-everything-in-box/meta/critic_split.json
 

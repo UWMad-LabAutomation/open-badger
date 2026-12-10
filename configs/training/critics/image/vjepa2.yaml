@@ -2,11 +2,11 @@
 
 model:
   config: ../../../models/critics/vjepa2.1-vitb.yaml
-  variant: value_critic
+  variant: image
   strategy: head_only
 
 data:
-  config: ../../../data/value_critic.yaml
+  config: ../../../data/droid_frames.yaml
 
 training:
   logging:

@@ -13,8 +13,7 @@ from latent_critic_fixtures import (
 )
 from torch.utils.data import Dataset, Subset
 
-from open_badger.evaluation import factorized as eval_script
-from open_badger.evaluation import sensitivity as action_script
+from open_badger.evaluation import factorized, sensitivity
 from open_badger.evaluation.metrics import (
     ActionPool,
     advantage_summary,
@@ -142,29 +141,29 @@ def test_evaluation_reports_for_a_tiny_critic(tmp_path):
     model = make_critic(tmp_path).eval()
     anchors = len(FakeAnchors())
     failures = sum(not item["success"].item() for item in FakeAnchors().items)
-    predictions = eval_script.collect_predictions(
+    predictions = factorized.collect_predictions(
         model, fake_groups(), LOADER, state_model=None, marginal_samples=2, seed=0
     )
     assert len(predictions["frame"]) == anchors and predictions["success"].dtype == bool
     tasks = list(model.task_names)
-    duration = eval_script.duration_report(predictions, model, tasks)
+    duration = factorized.duration_report(predictions, model, tasks)
     assert duration["cross_entropy"] > 0 and set(duration["per_task_expected_duration_mae"]) == {"A", "B"}
-    outcome = eval_script.outcome_report(predictions, tasks)
+    outcome = factorized.outcome_report(predictions, tasks)
     assert 0 <= outcome["auroc"] <= 1
     assert outcome["actual_failure_rate"] == pytest.approx(failures / anchors)
     assert set(outcome["per_task"]) == {"A", "B"} and outcome["by_progress_stage"]
     penalties = [0.0, 300.0, 1200.0]
-    reconstruction = eval_script.reconstruction_report(predictions, model, tasks, penalties)
+    reconstruction = factorized.reconstruction_report(predictions, model, tasks, penalties)
     assert set(reconstruction) == {"bucket_width", "C0", "C300", "C1200"}
-    label, source, notes = eval_script.state_value_source(predictions, 1200.0, model)
+    label, source, notes = factorized.state_value_source(predictions, 1200.0, model)
     assert label == "marginalized_q" and "marginalized_q" in notes
-    advantage = eval_script.advantage_report(
+    advantage = factorized.advantage_report(
         predictions, model, tasks, penalties, source=source, n_steps=[16, 32],
         anchor_stride=16, near_zero=12.0,
     )
     assert {"monte_carlo", "q_minus_v", "n_step_16", "n_step_32"} == set(advantage["C300"])
     assert advantage["C300"]["monte_carlo"]["outcome"]["failure"]["count"] == failures
-    flat = eval_script.scalar_metrics({"reconstruction": reconstruction, "advantage": advantage}, 1200.0)
+    flat = factorized.scalar_metrics({"reconstruction": reconstruction, "advantage": advantage}, 1200.0)
     assert any("/advantage/C1200/monte_carlo/task/A/" in key for key in flat)
     assert not any("/advantage/C300/" in key and "/task/" in key for key in flat)
 
@@ -176,7 +175,7 @@ def test_a_perfect_predictor_has_zero_reconstruction_error_for_every_penalty():
         "dur_return": -steps, "p_fail": (~success).astype(float), "steps": steps, "success": success,
         "task": np.array([0, 0, 1, 1]),
     }
-    report = eval_script.reconstruction_report(predictions, model, ["A", "B"], [0.0, 1200.0, 2400.0])
+    report = factorized.reconstruction_report(predictions, model, ["A", "B"], [0.0, 1200.0, 2400.0])
     for key in ("C0", "C1200", "C2400"):
         assert report[key]["prob"]["mae"] == 0.0 and report[key]["hard"]["mae"] == 0.0
     assert report["C2400"]["mean_true_return"] < report["C0"]["mean_true_return"]
@@ -186,8 +185,8 @@ def test_action_sensitivity_distinguishes_actions_used_from_ignored(tmp_path):
     with torch.no_grad():
         for parameter in model.parameters():
             parameter.add_(0.05 * torch.randn_like(parameter))
-    change, base = action_script.measure(model, fake_groups(), LOADER, penalty=1200.0, scale=0.05, seed=0)
-    report = action_script.report_for(change, base, list(model.task_names))
+    change, base = sensitivity.measure(model, fake_groups(), LOADER, penalty=1200.0, scale=0.05, seed=0)
+    report = sensitivity.report_for(change, base, list(model.task_names))
     assert set(change) == {"shuffled", "zeroed", "noised", "original"}
     for kind in ("shuffled", "zeroed", "noised"):
         for name in ("expected_duration", "failure_probability", "reconstructed_return", "future_latents"):

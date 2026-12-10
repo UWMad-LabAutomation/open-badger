@@ -96,13 +96,13 @@ def test_max_updates_resolution_prefers_steps_then_epochs_then_config():
 
     from open_badger.training.run import resolve_max_updates
 
-    def resolve(max_steps=None, epochs=None, config=None, batches=1135, accumulation=1):
-        args = SimpleNamespace(max_steps=max_steps, epochs=epochs)
+    def resolve(max_updates=None, epochs=None, config=None, batches=1135, accumulation=1):
+        args = SimpleNamespace(max_updates=max_updates, epochs=epochs)
         return resolve_max_updates(
             args, config or {}, batches_per_epoch=batches, gradient_accumulation_steps=accumulation
         )
 
-    assert resolve(max_steps=50, epochs=4, config={"epochs": 9}) == 50       # explicit steps win
+    assert resolve(max_updates=50, epochs=4, config={"epochs": 9}) == 50       # explicit steps win
     assert resolve(epochs=4) == 4540                                          # CLI epochs
     assert resolve(config={"epochs": 4, "max_steps": 7}) == 4540              # config epochs
     assert resolve(config={"epochs": None, "max_steps": 7}) == 7              # steps fallback
@@ -111,6 +111,6 @@ def test_max_updates_resolution_prefers_steps_then_epochs_then_config():
     with pytest.raises(ValueError, match="positive"):
         resolve(epochs=0)
     with pytest.raises(ValueError, match="positive"):
-        resolve(max_steps=0)
+        resolve(max_updates=0)
     with pytest.raises(ValueError, match="Set --max-updates"):
         resolve(config={"epochs": None, "max_steps": None})

@@ -1,11 +1,11 @@
-# The original predictive distributional Q critic (no duration or failure heads) with a failure
+# The original latent distributional Q critic (no duration or failure heads) with a failure
 # penalty of 600. Returns span [-1650, 0] in 201 bins: max_episode_length 1050 steps plus the penalty.
 # Batch 64 with two accumulation steps is a global batch of 128. The transformer, action
 # conditioning, learning rate, five epochs, splits and latent cache are the 17-task run's.
 
 model:
   config: ../../../../models/critics/vjepa2.1-vitb.yaml
-  variant: predictive
+  variant: latent
   strategy: full_finetune
   overrides:
     value:
@@ -20,7 +20,7 @@ model:
         keep_last_n: 30
       validation:
         every_steps: 125
-    predictive:
+    latent:
       gradient_diagnostics_every: 25
     finetuning:
       # About 5% of the 3,655 updates in 5 epochs (93,547 anchors, global batch 128).
@@ -28,7 +28,7 @@ model:
         warmup_steps: 180
 
 data:
-  config: ../../../../data/robocasa_predictive_critic.yaml
+  config: ../../../../data/robocasa_latents.yaml
   overrides:
     loader:
       batch_size: 64

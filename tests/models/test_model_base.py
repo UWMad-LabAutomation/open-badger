@@ -130,5 +130,5 @@ def test_model_requires_preprocess_and_loss_hooks():
         IncompleteModel({"device": "cpu", "dtype": "float32"})
 
 
-def test_recap_value_critic_is_registered():
-    assert ModelRegistry.get("recap_value_critic") is RECAPCritic
+def test_recap_critic_is_registered():
+    assert ModelRegistry.get("recap_critic") is RECAPCritic

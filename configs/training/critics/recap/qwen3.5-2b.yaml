@@ -5,7 +5,7 @@ model:
   strategy: lora
 
 data:
-  config: ../../../data/value_critic.yaml
+  config: ../../../data/droid_frames.yaml
 
 training:
   logging:

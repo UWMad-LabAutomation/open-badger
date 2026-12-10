@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from open_badger.data.schema import DatasetMetadata
 
 
-@ModelRegistry.register(aliases=("recap_value_critic",))
+@ModelRegistry.register()
 class RECAPCritic(ValueCritic):
     """Distributional RECAP value critic on a Qwen3.5 vision-language backbone.
 

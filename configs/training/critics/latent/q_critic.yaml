@@ -1,12 +1,12 @@
-# Predictive V-JEPA Q critic on RoboCasa (cache latents first with scripts/cache_vjepa_latents.py).
+# Predictive V-JEPA Q critic on RoboCasa (cache latents first with scripts/encode_latents.py).
 
 model:
   config: ../../../models/critics/vjepa2.1-vitb.yaml
-  variant: predictive
+  variant: latent
   strategy: full_finetune
 
 data:
-  config: ../../../data/robocasa_predictive_critic.yaml
+  config: ../../../data/robocasa_latents.yaml
 
 training:
   logging:

@@ -20,9 +20,9 @@ from open_badger.training.loop import build_optimizer, evaluate, train
 
 @pytest.fixture
 def critic(tmp_path):
-    def make(use_actions=True, **predictive):
+    def make(use_actions=True, **latent):
         torch.manual_seed(0)
-        return ModelRegistry.build_from_config(make_config(tmp_path, use_actions, **predictive))
+        return ModelRegistry.build_from_config(make_config(tmp_path, use_actions, **latent))
 
     return make
 
@@ -144,10 +144,10 @@ def test_shipped_configs_compose():
     assert data_config["sampling"]["observation_history_spacing_seconds"] == 0.2
     assert model_config["input"]["image_size"] == [256, 256]
     assert len(model_config["input"]["task_names"]) == 17
-    assert model_config["predictive"]["loss_weight"] == 10.0
+    assert model_config["latent"]["loss_weight"] == 10.0
 
 
-def test_droid_job_overrides_the_shared_predictive_variant():
+def test_droid_job_overrides_the_shared_latent_variant():
     model_config, _ = load_training_config(
         Path(__file__).resolve().parents[3] / "configs/training/critics/latent/experiments/q_critic_droid.yaml"
     )
@@ -156,7 +156,7 @@ def test_droid_job_overrides_the_shared_predictive_variant():
     assert model_config["input"]["task_names"] == ["put everything into the box"]
     assert model_config["training"]["validation"]["every_steps"] == 250
     assert model_config["finetuning"]["scheduler"]["warmup_steps"] == 70
-    assert model_config["predictive"]["loss_weight"] == 10.0
+    assert model_config["latent"]["loss_weight"] == 10.0
 
 
 def test_normalized_return_mae_is_the_mae_over_the_mean_absolute_return(critic):
@@ -194,11 +194,11 @@ def test_penalty_600_job_is_the_17_task_q_critic_with_only_the_intended_changes(
     expected["training"]["checkpointing"].update(save_every_steps=125, keep_last_n=30)
     expected["training"]["validation"]["every_steps"] = 125
     expected["training"]["logging"]["every_steps"] = 3
-    expected["predictive"]["gradient_diagnostics_every"] = 25
+    expected["latent"]["gradient_diagnostics_every"] = 25
     expected["finetuning"]["scheduler"]["warmup_steps"] = 180
     expected["data"]["loader"]["batch_size"] = 64
     assert job == expected
-    assert job["model"]["name"] == "latent_critic" and job["predictive"]["loss_weight"] == 10.0
+    assert job["model"]["name"] == "latent_critic" and job["latent"]["loss_weight"] == 10.0
     assert "outcome_weight" not in job["value"] and "best_metric" not in job["training"]["checkpointing"]
     config = ReturnConfig.from_mapping(job["value"])
     assert config.min_return == -1650.0 and config.num_bins == 201
@@ -240,9 +240,9 @@ def factorized_batch(size=4):
     return batch
 
 
-def test_registry_keeps_the_original_critic_and_adds_the_factorized_one(tmp_path):
-    assert ModelRegistry.get("vjepa_predictive_q_critic") is LatentCritic
-    assert ModelRegistry.get("vjepa_factorized_critic") is FactorizedLatentCritic
+def test_latent_critics_are_registered(tmp_path):
+    assert ModelRegistry.get("latent_critic") is LatentCritic
+    assert ModelRegistry.get("factorized_latent_critic") is FactorizedLatentCritic
     assert isinstance(make_critic(tmp_path), FactorizedLatentCritic)
 
 
@@ -402,7 +402,7 @@ def test_shipped_factorized_job_composes_and_leaves_the_baseline_alone():
     assert data["loader"]["batch_size"] == 64 and model["training"]["gradient_accumulation_steps"] == 2
     assert model["value"]["max_episode_length"] == 1050 and model["value"]["outcome_weight"] == 1.0
     assert model["value"]["failure_penalty"] == 1200.0 and model["value"]["num_bins"] == 201
-    assert model["predictive"]["loss_weight"] == 10.0 and model["predictive"]["gradient_diagnostics_every"] == 25
+    assert model["latent"]["loss_weight"] == 10.0 and model["latent"]["gradient_diagnostics_every"] == 25
     assert model["training"]["checkpointing"]["best_metric"] == "val/expected_return_mae"
     assert model["training"]["validation"]["every_steps"] == model["training"]["checkpointing"]["save_every_steps"] == 125
     assert model["training"]["logging"]["every_steps"] == 3
@@ -430,8 +430,8 @@ WEIGHTING = {"profile": "onset_ramp", "normalization": "global_mean", "min_weigh
              "onsets": {"A": 32, "B": None}}
 
 
-def weighted_critic(tmp_path, weighting=WEIGHTING, **predictive):
-    config = make_config(tmp_path, use_actions=False, **predictive)
+def weighted_critic(tmp_path, weighting=WEIGHTING, **latent):
+    config = make_config(tmp_path, use_actions=False, **latent)
     if weighting is not None:
         config["supervision_weighting"] = weighting
     torch.manual_seed(0)

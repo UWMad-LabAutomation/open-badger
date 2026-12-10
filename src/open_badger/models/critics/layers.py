@@ -13,7 +13,7 @@ class Attention(nn.Module):
     def __init__(self, width: int, heads: int) -> None:
         super().__init__()
         if width % heads:
-            raise ValueError("predictive.width must be divisible by predictive.heads.")
+            raise ValueError("latent.width must be divisible by latent.heads.")
         self.heads = heads
         self.q = nn.Linear(width, width, bias=False)
         self.k = nn.Linear(width, width, bias=False)

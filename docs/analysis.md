@@ -7,9 +7,9 @@ camera frames and device setup.
 
 | Study | Package | Script | Config | Output |
 |---|---|---|---|---|
-| Pairwise latent distances | `analysis/distances/` | `scripts/analyze_latent_distances.py` | `distances.yaml` | `outputs/latent_analysis/` |
-| Outcome divergence | `analysis/divergence/` | `scripts/analyze_all_episode_divergence.py` | `divergence.yaml` | `outputs/all_episode_divergence/` |
-| Offline advantage labels | `analysis/advantages/` | `scripts/generate_advantage_labels.py` | `advantages.yaml` | `outputs/advantage_labels/` |
+| Pairwise latent distances | `analysis/distances/` | `scripts/analyze_distances.py` | `distances.yaml` | `outputs/latent_analysis/` |
+| Outcome divergence | `analysis/divergence/` | `scripts/analyze_divergence.py` | `divergence.yaml` | `outputs/all_episode_divergence/` |
+| Offline advantage labels | `analysis/advantages/` | `scripts/generate_advantages.py` | `advantages.yaml` | `outputs/advantage_labels/` |
 
 Plots need matplotlib, which comes with the `analysis` extra of the image (`./container.sh build`). Without it,
 the computing stages still run. Output written from docker is root-owned. Every command below uses this prefix:
@@ -48,10 +48,10 @@ When do successful and failed trajectories separate in the frozen V-JEPA 2.1 lat
   task and frame, so a run resumes at the first missing frame and `all17` reuses the six-task files.
 
 ```bash
-$D scripts/analyze_latent_distances.py --stage benchmark --tasks OpenCabinet   # time one frame, both methods
-$D scripts/analyze_latent_distances.py                                         # six tasks: distances, metrics, plots, W&B
-$D scripts/analyze_latent_distances.py --task-set all17
-$D scripts/analyze_latent_distances.py --stage metrics                         # tables and plots from saved distances
+$D scripts/analyze_distances.py --stage benchmark --tasks OpenCabinet   # time one frame, both methods
+$D scripts/analyze_distances.py                                         # six tasks: distances, metrics, plots, W&B
+$D scripts/analyze_distances.py --task-set all17
+$D scripts/analyze_distances.py --stage metrics                         # tables and plots from saved distances
 ```
 
 Other flags: `--tasks`, `--device`, `--method cdist|tiled|auto`, `--timestep`, `--no-plots`, `--no-comparisons`,
@@ -102,9 +102,9 @@ Stages: `verify`, `benchmark`, `visual`, `state`, `joint`, `cohort`, `temporal`,
 six-task audit in `outputs/token_divergence`.
 
 ```bash
-$D scripts/analyze_all_episode_divergence.py                    # every configured stage
-$D scripts/analyze_all_episode_divergence.py --stage plots report
-$D scripts/analyze_all_episode_divergence.py --tasks OpenDrawer --frames 0 16 32   # smoke run
+$D scripts/analyze_divergence.py                    # every configured stage
+$D scripts/analyze_divergence.py --stage plots report
+$D scripts/analyze_divergence.py --tasks OpenDrawer --frames 0 16 32   # smoke run
 ```
 
 Output per set: `<set>/{visual,state,joint}/<task>/tNNNNN.npz`, `<set>/temporal/*.csv`, `<set>/reference/` and
@@ -132,8 +132,8 @@ advantage-conditioned VLA post-training.
   configured task.
 
 ```bash
-$D scripts/generate_advantage_labels.py --stages counts
-$D scripts/generate_advantage_labels.py --stages infer labels analyze curves
+$D scripts/generate_advantages.py --stages counts
+$D scripts/generate_advantages.py --stages infer labels analyze curves
 ```
 
 Modules: `nstep.py` (the n-step math, chunk phases and the action pool), `labels.py` (`counts`, `infer`, `labels`),

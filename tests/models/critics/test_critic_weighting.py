@@ -74,7 +74,7 @@ def test_divergence_weighted_job_matches_the_specification():
     assert data_config["source_filter"] is None
     value = model_config["value"]
     assert (value["failure_penalty"], value["max_episode_length"], value["num_bins"]) == (1050.0, 1050, 201)
-    assert model_config["training"]["epochs"] == 5 and model_config["predictive"]["loss_weight"] == 10.0
+    assert model_config["training"]["epochs"] == 5 and model_config["latent"]["loss_weight"] == 10.0
     assert model_config["training"]["gradient_accumulation_steps"] == 2 and data_config["loader"]["batch_size"] == 64
     assert data_config["validation"]["group_by"] == "task_source"
     weighting = SupervisionWeighting.from_config(model_config["supervision_weighting"], model_config["input"]["task_names"])
@@ -131,14 +131,14 @@ def test_uniform_job_differs_from_the_weighted_job_only_in_the_loss_weighting_an
     uniform, uniform_data = load_training_config(UNIFORM_JOB)
     weighted, weighted_data = load_training_config(JOB)
     assert uniform_data == weighted_data and uniform_data["source_filter"] is None
-    for section in ("finetuning", "predictive", "value", "input", "runtime", "model"):
+    for section in ("finetuning", "latent", "value", "input", "runtime", "model"):
         assert uniform[section] == weighted[section], section
     shared = {k: v for k, v in uniform["training"].items() if k != "checkpointing"}
     assert shared == {k: v for k, v in weighted["training"].items() if k != "checkpointing"}
     names = uniform["input"]["task_names"]
     a, b = (SupervisionWeighting.from_config(c["supervision_weighting"], names) for c in (uniform, weighted))
     assert not a.weighted and b.weighted and a.onsets == b.onsets and a.ramp_frames == b.ramp_frames
-    assert uniform["input"]["use_actions"] is False and uniform["predictive"]["loss_weight"] == 10.0
+    assert uniform["input"]["use_actions"] is False and uniform["latent"]["loss_weight"] == 10.0
     assert uniform["value"]["failure_penalty"] == 1050.0 and uniform["value"]["num_bins"] == 201
     checkpointing = uniform["training"]["checkpointing"]
     assert checkpointing["best_metric"] == "val/expected_return_mae"

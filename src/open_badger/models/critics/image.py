@@ -135,7 +135,7 @@ class ImageCritic(ValueCritic):
         return "value_head" if name.startswith("value_head") else "encoder"
 
 
-@ModelRegistry.register(aliases=("dinov2_value_critic",))
+@ModelRegistry.register()
 class DINOv2ImageCritic(ImageCritic):
     """Value critic on DINOv2 (ViT-S/14, about 22M parameters).
 
@@ -167,7 +167,7 @@ class DINOv2ImageCritic(ImageCritic):
         return torch.cat([hidden[:, 0], hidden[:, 1:].mean(dim=1)], dim=-1)
 
 
-@ModelRegistry.register(aliases=("vjepa2_value_critic",))
+@ModelRegistry.register()
 class VJEPAImageCritic(ImageCritic):
     """Value critic on the V-JEPA 2.1 ViT-B encoder (about 80M parameters).
 

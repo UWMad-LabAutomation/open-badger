@@ -40,7 +40,7 @@ def load_evaluation(
     model_config, data_config_loaded, train_set, metadata, groups = prepare_training_data(args, held_out=split)
     model, step = load_critic(config, data_config, checkpoint, metadata, train_set.meta)
     if not hasattr(model, "reconstructed_return"):
-        raise ValueError("The evaluation scripts need a factorized critic (vjepa_factorized_critic).")
+        raise ValueError("The evaluation scripts need a factorized critic (factorized_latent_critic).")
     loader = dict(data_config_loaded.get("loader", {}) or {})
     loader.update(shuffle=False, persistent_workers=False, drop_last=False)
     if batch_size is not None:

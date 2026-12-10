@@ -173,12 +173,12 @@ def prepare_training_data(
     return model_config, data_config, wrap(train_raw), metadata, validation_sets
 
 def held_out_test_episodes(data_config: Mapping[str, Any]) -> list[int]:
-    """Episodes of ``data.split.path`` (scripts/prepare_critic_split.py) kept out of training."""
+    """Episodes of ``data.split.path`` (scripts/make_critic_split.py) kept out of training."""
     path = (data_config.get("split") or {}).get("path")
     if not path:
         return []
     if not Path(path).is_file():
-        raise FileNotFoundError(f"{path} not found; create it with scripts/prepare_critic_split.py.")
+        raise FileNotFoundError(f"{path} not found; create it with scripts/make_critic_split.py.")
     return [int(e) for e in json.loads(Path(path).read_text(encoding="utf-8"))["test_episodes"]]
 
 def latent_options(
@@ -195,13 +195,13 @@ def latent_options(
     }
     cache = LatentCache(latents["cache_dir"])
     cache.check({**options, "camera_keys": list(data_config["features"]["image_keys"])})
-    predictive = model_config.get("predictive", {}) or {}
+    settings = model_config.get("latent", {}) or {}
     return {
         **options,
         "cache": cache,
         "columns": read_frame_columns(dataset.root, ("observation.state", "action")),
         "task_names": list((model_config.get("input", {}) or {}).get("task_names") or []),
-        "load_future": float(predictive.get("loss_weight", 0.0)) > 0,
+        "load_future": float(settings.get("loss_weight", 0.0)) > 0,
     }
 
 def split_validation(

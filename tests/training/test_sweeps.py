@@ -8,8 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from open_badger.training import sweep_runner as run_sweep
-from open_badger.training import sweeps
+from open_badger.training import sweep_runner, sweeps
 from open_badger.training.sweeps import (
     allocate_equally,
     anchor_count,
@@ -227,21 +226,21 @@ snap("final", {experiment.updates}, 231.0)
 """
         return [sys.executable, "-c", code]
 
-    monkeypatch.setattr(run_sweep, "_command", command)
+    monkeypatch.setattr(sweep_runner, "_command", command)
     return launched
 
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     root = make_repo(tmp_path)
-    monkeypatch.setattr(run_sweep, "REPO_ROOT", root)
+    monkeypatch.setattr(sweep_runner, "REPO_ROOT", root)
     return root, write_sweep(root)
 
 
 def test_dry_run_prints_the_matrix_and_writes_nothing(repo, capsys, monkeypatch):
     root, config = repo
     launched = fake_training(monkeypatch)
-    assert run_sweep.main(["--config", str(config), "--dry-run"]) == 0
+    assert sweep_runner.main(["--config", str(config), "--dry-run"]) == 0
     output = capsys.readouterr().out
     for experiment_id in ("A_6p25", "A_100", "B_t03", "B_t17"):
         assert experiment_id in output
@@ -253,7 +252,7 @@ def test_dry_run_prints_the_matrix_and_writes_nothing(repo, capsys, monkeypatch)
 def test_failures_do_not_stop_the_sweep_and_resume_skips_completed_experiments(repo, monkeypatch):
     root, config = repo
     launched = fake_training(monkeypatch, fail=["A_25"])
-    assert run_sweep.main(["--config", str(config), "--sweep", "A", "--no-wandb"]) == 1
+    assert sweep_runner.main(["--config", str(config), "--sweep", "A", "--no-wandb"]) == 1
     assert launched == ["A_6p25", "A_12p5", "A_25", "A_50", "A_100"]
     output = root / "outputs/sweeps/critic_scaling"
     states = {r["id"]: r["state"] for r in json.loads((output / "results.json").read_text())["experiments"]}
@@ -262,11 +261,11 @@ def test_failures_do_not_stop_the_sweep_and_resume_skips_completed_experiments(r
 
     # Without --resume the unfinished experiment is not silently overwritten.
     launched.clear()
-    assert run_sweep.main(["--config", str(config), "--sweep", "A", "--no-wandb"]) == 2
+    assert sweep_runner.main(["--config", str(config), "--sweep", "A", "--no-wandb"]) == 2
     assert not launched
 
     launched = fake_training(monkeypatch)
-    assert run_sweep.main(["--config", str(config), "--sweep", "A", "--resume", "--no-wandb"]) == 0
+    assert sweep_runner.main(["--config", str(config), "--sweep", "A", "--resume", "--no-wandb"]) == 0
     assert launched == ["A_25"]
     status = json.loads((output / "A_25/status.json").read_text())
     assert status["state"] == "completed" and status["attempts"] == 2
@@ -275,7 +274,7 @@ def test_failures_do_not_stop_the_sweep_and_resume_skips_completed_experiments(r
 def test_single_experiment_run_and_consolidated_results(repo, monkeypatch):
     root, config = repo
     launched = fake_training(monkeypatch)
-    assert run_sweep.main(["--config", str(config), "--experiment", "B_t06", "--no-wandb"]) == 0
+    assert sweep_runner.main(["--config", str(config), "--experiment", "B_t06", "--no-wandb"]) == 0
     assert launched == ["B_t06"]
     output = root / "outputs/sweeps/critic_scaling"
     rows = json.loads((output / "results.json").read_text())["experiments"]
@@ -303,9 +302,9 @@ def test_force_moves_earlier_state_aside(repo, monkeypatch):
     root, config = repo
     launched = fake_training(monkeypatch)
     args = ["--config", str(config), "--experiment", "A_12p5", "--no-wandb"]
-    assert run_sweep.main(args) == 0
-    assert run_sweep.main(args) == 0 and launched == ["A_12p5"]  # completed: skipped
-    assert run_sweep.main([*args, "--force"]) == 0 and launched == ["A_12p5", "A_12p5"]
+    assert sweep_runner.main(args) == 0
+    assert sweep_runner.main(args) == 0 and launched == ["A_12p5"]  # completed: skipped
+    assert sweep_runner.main([*args, "--force"]) == 0 and launched == ["A_12p5", "A_12p5"]
     assert list((root / "outputs/sweeps/critic_scaling/_superseded").iterdir())
 
 

@@ -167,8 +167,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--num-workers", type=int, help="Override data.loader.num_workers.")
     parser.add_argument(
         "--max-updates",
-        "--max-steps",
-        dest="max_steps",
         type=int,
         help="Target total number of training updates (not epochs). Takes precedence over --epochs.",
     )
@@ -219,21 +217,19 @@ def build_parser() -> argparse.ArgumentParser:
     smoke_tests = parser.add_mutually_exclusive_group()
     smoke_tests.add_argument(
         "--vla-smoke-test",
-        "--smoke-test",
         dest="vla_smoke_test",
         action="store_true",
         help="Run one VLA forward/loss batch without backward or optimizer updates.",
     )
     smoke_tests.add_argument(
         "--vla-inference-smoke-test",
-        "--inference-smoke-test",
         dest="vla_inference_smoke_test",
         action="store_true",
         help="Predict one VLA action chunk from a real observation batch.",
     )
     return parser
 
-# Validation losses worth reading at a glance; the predictive critics report some of these.
+# Validation losses worth reading at a glance; the latent critics report some of these.
 HEADLINE_VALIDATION_LOSSES = ("loss_total", "loss_q", "loss_pred", "loss_duration", "loss_outcome")
 
 def file_validation_metrics(metrics: Mapping[str, float]) -> dict[str, float]:
@@ -362,8 +358,8 @@ def resolve_max_updates(
 ) -> int:
     """Total optimizer updates: --max-updates, else --epochs, else config epochs, else max_steps."""
     epochs = args.epochs if args.epochs is not None else model_training.get("epochs")
-    if args.max_steps is not None:
-        max_updates = args.max_steps
+    if args.max_updates is not None:
+        max_updates = args.max_updates
     elif epochs is not None:
         if float(epochs) <= 0:
             raise ValueError("epochs must be positive.")

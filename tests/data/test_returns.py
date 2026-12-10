@@ -423,7 +423,7 @@ def test_robocasa_data_config_composes_with_every_critic_job():
     for job in ("critics/recap/qwen3.5-2b", "critics/image/dinov2", "critics/image/vjepa2"):
         model_config, data_config = load_training_config(
             REPO_ROOT / f"configs/training/{job}.yaml",
-            data_config_path=REPO_ROOT / "configs/data/robocasa_value_critic.yaml",
+            data_config_path=REPO_ROOT / "configs/data/robocasa_frames.yaml",
         )
         assert data_config["source"]["root"] == "datasets/robocasa-atomic"
         assert data_config["validation"]["split"] == "valid"

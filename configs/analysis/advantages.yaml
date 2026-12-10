@@ -1,4 +1,4 @@
-# Offline n-step advantage labels for advantage-conditioned VLA post-training (scripts/generate_advantage_labels.py).
+# Offline n-step advantage labels for advantage-conditioned VLA post-training (scripts/generate_advantages.py).
 # Scores every anchor chunk of every episode with both critics. Nothing is trained.
 
 output_dir: outputs/advantage_labels

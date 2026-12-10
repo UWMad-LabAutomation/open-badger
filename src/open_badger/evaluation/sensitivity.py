@@ -6,7 +6,7 @@ Reports the change in expected duration, failure probability, reconstructed retu
 future latents. A large change shows the critic reads its actions; it does not show the actions
 are used correctly, and a small one means they are ignored.
 
-    python scripts/evaluate_action_sensitivity.py         --config configs/training/critics/latent/factorized.yaml         --checkpoint outputs/checkpoints/<run>/<model>/<dataset>/full_finetune/best --split test"""
+    python scripts/evaluate_sensitivity.py         --config configs/training/critics/latent/factorized.yaml         --checkpoint outputs/checkpoints/<run>/<model>/<dataset>/full_finetune/best --split test"""
 
 from __future__ import annotations
 
@@ -117,7 +117,7 @@ def report_for(
     return report
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parser of ``scripts/evaluate_action_sensitivity.py``."""
+    """Parser of ``scripts/evaluate_sensitivity.py``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--data-config", type=Path)

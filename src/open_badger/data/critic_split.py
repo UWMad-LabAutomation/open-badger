@@ -1,4 +1,4 @@
-"""Write the fixed test split and train-only q01/q99 statistics for the predictive critic.
+"""Write the fixed test split and train-only q01/q99 statistics for the latent critic.
 
 Test episodes are drawn from the dataset's ``train`` split, stratified by task, source and
 outcome. Statistics cover the labeled frames (up to first success) of the remaining train
@@ -6,7 +6,7 @@ episodes. The file is reused by every run and ablation, so it is never overwritt
 ``--force``.
 
 Usage:
-    python scripts/prepare_critic_split.py --root datasets/robocasa-atomic
+    python scripts/make_critic_split.py --root datasets/robocasa-atomic
 """
 
 from __future__ import annotations

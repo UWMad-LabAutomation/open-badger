@@ -1,11 +1,11 @@
 # Factorized V-JEPA critic on RoboCasa: a duration head and a failure head, Q reconstructed at
-# evaluation (cache latents first with scripts/cache_vjepa_latents.py). The shared transformer, cache
-# and splits are the predictive Q critic's. Batch 64 with two accumulation steps is a global batch
+# evaluation (cache latents first with scripts/encode_latents.py). The shared transformer, cache
+# and splits are the latent Q critic's. Batch 64 with two accumulation steps is a global batch
 # of 128; try 128 with accumulation 1 if memory allows.
 
 model:
   config: ../../../models/critics/vjepa2.1-vitb.yaml
-  variant: predictive
+  variant: latent
   strategy: full_finetune
   overrides:
     model:
@@ -24,7 +24,7 @@ model:
         best_metric: val/expected_return_mae
       validation:
         every_steps: 125
-    predictive:
+    latent:
       gradient_diagnostics_every: 25
     finetuning:
       # About 5% of the 3,655 updates in 5 epochs (93,547 anchors, global batch 128).
@@ -32,7 +32,7 @@ model:
         warmup_steps: 180
 
 data:
-  config: ../../../data/robocasa_predictive_critic.yaml
+  config: ../../../data/robocasa_latents.yaml
   overrides:
     loader:
       batch_size: 64

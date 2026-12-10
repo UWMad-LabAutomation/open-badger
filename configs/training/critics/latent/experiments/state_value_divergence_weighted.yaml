@@ -13,11 +13,11 @@
 #
 # Loss: mean(weight * value cross-entropy) / normalizer + 10 * prediction loss. The normalizer is the
 # mean weight over all training anchors, computed once before training. Evaluation (validation and
-# scripts/evaluate_value_critic.py) is always unweighted.
+# scripts/evaluate_value.py) is always unweighted.
 
 model:
   config: ../../../../models/critics/vjepa2.1-vitb.yaml
-  variant: predictive
+  variant: latent
   strategy: full_finetune
   overrides:
     input:
@@ -68,7 +68,7 @@ model:
           best_post_divergence: val_autonomous/post_expected_abs_bin_error
       validation:
         every_steps: 305
-    predictive:
+    latent:
       loss_weight: 10.0
       gradient_diagnostics_every: 25
     finetuning:
@@ -78,7 +78,7 @@ model:
         learning_rate: 3.0e-4
 
 data:
-  config: ../../../../data/robocasa_predictive_critic.yaml
+  config: ../../../../data/robocasa_latents.yaml
   overrides:
     source_filter: null
     loader:

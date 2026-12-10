@@ -14,6 +14,7 @@ Open Badger trains robot policies and the value critics that score them. Two tra
 | Training: configs, data preparation, running and resuming, metrics, evaluation, sweeps, cloud jobs | [docs/training.md](docs/training.md) |
 | Analysis: latent distances, outcome divergence, offline advantage labels | [docs/analysis.md](docs/analysis.md) |
 | Experiments: status, results, open questions and the final state-value critic | [docs/experiments.md](docs/experiments.md) |
+| What the 2026-12 refactor renamed, moved and removed | [docs/changes.md](docs/changes.md) |
 | Tests | [tests/README.md](tests/README.md) |
 | API reference (classes and functions) | `doxygen Doxyfile` on a host with doxygen (it is not in the image), then open `docs/api/html/index.html` |
 

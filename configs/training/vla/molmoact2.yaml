@@ -6,7 +6,7 @@ model:
   strategy: lora
 
 data:
-  config: ../../data/data_reader.yaml
+  config: ../../data/lerobot.yaml
 
 training:
   logging:

@@ -1,4 +1,4 @@
-"""Encode every clip the predictive critic reads with the frozen V-JEPA 2.1 encoder (needs a GPU).
+"""Encode every clip the latent critic reads with the frozen V-JEPA 2.1 encoder (needs a GPU).
 
 Clips end on each episode's anchor grid and at ``anchor + horizon``; shared end frames are
 encoded once. Each camera's clip is ``observation_history_steps`` frames spaced
@@ -6,8 +6,8 @@ encoded once. Each camera's clip is ``observation_history_steps`` frames spaced
 its first frame. Episodes already in the cache are skipped, so an interrupted run resumes.
 
 Usage:
-    python scripts/cache_vjepa_latents.py --config configs/training/critics/latent/q_critic.yaml
-    python scripts/cache_vjepa_latents.py --config ... --image-size 256 --output /tmp/c256 --episodes 0 1 2
+    python scripts/encode_latents.py --config configs/training/critics/latent/q_critic.yaml
+    python scripts/encode_latents.py --config ... --image-size 256 --output /tmp/c256 --episodes 0 1 2
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from open_badger.models.vjepa import encode_clips, load_vjepa2_1_encoder
 def main() -> None:
     """Encode every clip of the job's dataset into the latent cache, skipping episodes already written."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", type=Path, required=True, help="Training YAML of the predictive critic.")
+    parser.add_argument("--config", type=Path, required=True, help="Training YAML of the latent critic.")
     parser.add_argument("--data-config", type=Path)
     parser.add_argument("--output", type=Path, help="Default: data.latents.cache_dir.")
     parser.add_argument("--image-size", type=int, help="Square encoder input size; default input.image_size.")

@@ -1,20 +1,19 @@
 # Models
 
 Every model is a `Model` (`src/open_badger/models/base.py`) registered in `ModelRegistry` under its family name. A
-job's `model.name` selects it. Names are case-insensitive and ignore `-` and `_`. Older names stay registered as
-aliases, so existing configs and checkpoints still load.
+job's `model.name` selects it. Names are case-insensitive and ignore `-` and `_`. The names before the refactor are
+listed in [changes.md](changes.md); they are no longer registered.
 
-| Name | Class | Module | Old name (alias) |
-|---|---|---|---|
-| `molmoact2` | `MolmoAct2` | `models/vla/molmoact2.py` | |
-| `recap_critic` | `RECAPCritic` | `models/critics/recap.py` | `recap_value_critic` |
-| `dinov2_image_critic` | `DINOv2ImageCritic` | `models/critics/image.py` | `dinov2_value_critic` |
-| `vjepa_image_critic` | `VJEPAImageCritic` | `models/critics/image.py` | `vjepa2_value_critic` |
-| `latent_critic` | `LatentCritic` | `models/critics/latent.py` | `vjepa_predictive_q_critic` |
-| `factorized_latent_critic` | `FactorizedLatentCritic` | `models/critics/latent.py` | `vjepa_factorized_critic` |
+| Name | Class | Module |
+|---|---|---|
+| `molmoact2` | `MolmoAct2` | `models/vla/molmoact2.py` |
+| `recap_critic` | `RECAPCritic` | `models/critics/recap.py` |
+| `dinov2_image_critic` | `DINOv2ImageCritic` | `models/critics/image.py` |
+| `vjepa_image_critic` | `VJEPAImageCritic` | `models/critics/image.py` |
+| `latent_critic` | `LatentCritic` | `models/critics/latent.py` |
+| `factorized_latent_critic` | `FactorizedLatentCritic` | `models/critics/latent.py` |
 
-The default checkpoint path is keyed by the model name. New runs therefore write under the new name, for example
-`.../latent_critic/local/full_finetune/`. Runs from before the rename are under the old name.
+The default checkpoint path is keyed by the model name, for example `.../latent_critic/local/full_finetune/`.
 
 A model implements `preprocess_batch`, `training_step` (loss and scalar metrics), `evaluation_step`, the parameter
 groups of its fine-tuning strategy, and the save and load of its trainable state. Critics share `ValueCritic`
@@ -88,12 +87,12 @@ trained, and checkpoints hold only those tensors), `full_finetune`, and `head_on
 - Robot state, actions and task text are not inputs.
 - Strategies: `full` trains the encoder and the head; `head` freezes the encoder.
 
-The V-JEPA variant is `value_critic` in `configs/models/critics/vjepa2.1-vitb.yaml` (about 80M parameters).
+The V-JEPA variant is `image` in `configs/models/critics/vjepa2.1-vitb.yaml` (about 80M parameters).
 
 ## Latent critics
 
 These read cached frozen V-JEPA 2.1 ViT-B latents. They never encode pixels during training; only
-`scripts/cache_vjepa_latents.py` runs the encoder. The encoder is not aligned to the critic objective. Only the
+`scripts/encode_latents.py` runs the encoder. The encoder is not aligned to the critic objective. Only the
 transformer trains.
 
 **`latent_critic`** (`LatentCritic`) takes, per sample, 3 cameras by 4 history frames (spaced 0.2 s) of unpooled
@@ -105,13 +104,13 @@ readout token run through 4 blocks: self-attention, cross-attention to the proje
 - an auxiliary decoder that predicts the latents of the clip 16 frames ahead (L1, valid targets only). It never
   feeds the value.
 
-Loss: `loss_q + predictive.loss_weight * loss_pred`. With `input.use_actions: false` the action tokens are dropped
+Loss: `loss_q + latent.loss_weight * loss_pred`. With `input.use_actions: false` the action tokens are dropped
 and the critic estimates `V(s)`. The value estimate is `sum_j p_j r_j` over the bin centers.
 
 **`factorized_latent_critic`** (`FactorizedLatentCritic`) uses the same transformer. The return head is replaced
 by a 201-bin **duration** distribution over steps remaining (`[0, max_episode_length]`) and one **failure** logit.
 
-- Loss: `CE(duration) + value.outcome_weight * BCE(failure) + predictive.loss_weight * loss_pred`.
+- Loss: `CE(duration) + value.outcome_weight * BCE(failure) + latent.loss_weight * loss_pred`.
 - The failure penalty is in no target, loss or gradient.
 - Q is reconstructed afterwards as `Q = -E[duration] - C * P(failure)` (probability-weighted, the primary
   estimator). The hard version uses `P >= 0.5` instead.

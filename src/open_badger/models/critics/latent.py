@@ -28,13 +28,13 @@ from open_badger.models.critics.weighting import PHASES, SupervisionWeighting
 LATENT, READOUT, TASK, STATE, ACTION = range(5)
 
 
-@ModelRegistry.register(aliases=("vjepa_predictive_q_critic",))
+@ModelRegistry.register()
 class LatentCritic(ValueCritic):
     """Q(o, a) over frozen V-JEPA 2.1 clip latents, robot state history, the action chunk and task.
 
     Inputs come from :class:`open_badger.data.LatentWindowDataset`. Learned latent tokens and a Q
     readout token attend to each other and to the state, action and task tokens, then cross-attend
-    to the projected visual tokens. With ``predictive.loss_weight > 0`` a decoder predicts the
+    to the projected visual tokens. With ``latent.loss_weight > 0`` a decoder predicts the
     future clip's latents from the shared tokens; it never feeds back into Q.
     """
 
@@ -47,7 +47,7 @@ class LatentCritic(ValueCritic):
         sampling = data_config.get("sampling", {}) or {}
         value_config = self.config.get("value", {}) or {}
         input_config = self.config.get("input", {}) or {}
-        predictive = self.config.get("predictive", {}) or {}
+        settings = self.config.get("latent", {}) or {}
         finetuning = self.config.get("finetuning", {}) or {}
         strategy = (finetuning.get("strategies", {}) or {}).get(
             str(finetuning.get("selected_strategy", "full_finetune"))
@@ -77,12 +77,12 @@ class LatentCritic(ValueCritic):
         self.tokens_per_camera = self.grid[0] * self.grid[1] * self.grid[2]
         self.embed_dim = int(input_config.get("embed_dim", 768))
 
-        width = int(predictive.get("width", 384))
-        heads = int(predictive.get("heads", 6))
-        self.loss_weight = float(predictive.get("loss_weight", 0.0))
+        width = int(settings.get("width", 384))
+        heads = int(settings.get("heads", 6))
+        self.loss_weight = float(settings.get("loss_weight", 0.0))
         self.supervision = SupervisionWeighting.from_config(self.config.get("supervision_weighting"), self.task_names)
         self.weight_normalizer: float | None = None
-        self.diagnostics_every = int(predictive.get("gradient_diagnostics_every", 0) or 0)
+        self.diagnostics_every = int(settings.get("gradient_diagnostics_every", 0) or 0)
         self.accumulation = int((self.config.get("training", {}) or {}).get("gradient_accumulation_steps", 1))
         self._training_calls = 0
         cameras = len(self.image_keys)
@@ -97,12 +97,12 @@ class LatentCritic(ValueCritic):
             self.action_proj = nn.Linear(action_dim, width)
             self.action_pos = parameter_table(self.horizon, width)
         self.task_embed = nn.Embedding(len(self.task_names), width)
-        self.latents = parameter_table(int(predictive.get("num_latents", 128)), width)
+        self.latents = parameter_table(int(settings.get("num_latents", 128)), width)
         self.readout = parameter_table(1, width)
         self.type_embed = parameter_table(5, width)
         self.blocks = nn.ModuleList(
-            Block(width, heads, int(predictive.get("ffn_dim", 1152)), float(predictive.get("dropout", 0.1)))
-            for _ in range(int(predictive.get("depth", 4)))
+            Block(width, heads, int(settings.get("ffn_dim", 1152)), float(settings.get("dropout", 0.1)))
+            for _ in range(int(settings.get("depth", 4)))
         )
         self.final_norm = nn.RMSNorm(width)
         self.value_head = self._make_value_head(width, value_config)
@@ -128,7 +128,7 @@ class LatentCritic(ValueCritic):
     def _load_stats(data_config: Mapping[str, Any]) -> Mapping[str, Any]:
         path = (data_config.get("split", {}) or {}).get("path")
         if not path:
-            raise ValueError("Set data.split.path to the file written by scripts/prepare_critic_split.py.")
+            raise ValueError("Set data.split.path to the file written by scripts/make_critic_split.py.")
         return json.loads(Path(path).read_text(encoding="utf-8"))["stats"]
 
     @staticmethod
@@ -366,9 +366,9 @@ class LatentCritic(ValueCritic):
         return "critic"
 
 
-@ModelRegistry.register(aliases=("vjepa_factorized_critic",))
+@ModelRegistry.register()
 class FactorizedLatentCritic(LatentCritic):
-    """The predictive critic with a duration head and a failure head in place of the Q head.
+    """The latent critic with a duration head and a failure head in place of the Q head.
 
     ``value_head`` is a distribution over the steps left in the episode, on ``value.num_bins`` bins
     spanning ``[0, value.max_episode_length]`` steps. ``outcome_head`` is the logit that the episode
@@ -383,9 +383,9 @@ class FactorizedLatentCritic(LatentCritic):
         """The latent critic network with a duration head over steps remaining and a failure logit."""
         super().build_network()
         if self.supervision is not None:
-            raise ValueError("supervision_weighting is only implemented for the predictive Q critic.")
+            raise ValueError("supervision_weighting is only implemented for the latent Q critic.")
         value_config = self.config.get("value", {}) or {}
-        width = int((self.config.get("predictive", {}) or {}).get("width", 384))
+        width = int((self.config.get("latent", {}) or {}).get("width", 384))
         self.outcome_head = nn.Linear(width, 1)
         self.outcome_weight = float(value_config.get("outcome_weight", 1.0))
         self.failure_penalty = float(value_config.get("failure_penalty", 1200.0))

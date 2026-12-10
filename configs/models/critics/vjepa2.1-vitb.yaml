@@ -1,9 +1,9 @@
 # V-JEPA 2.1 ViT-B critics; a training job picks one with model.variant.
-#   value_critic: RECAP distributional value critic (about 80M parameters): one-frame clips,
-#                 mean-pooled patch tokens per camera, concatenated, plus a linear value head.
-#                 See open_badger/models/vjepa.py for how the code and weights are fetched.
-#   predictive:   distributional Q critic over cached, unpooled clip latents
-#                 (scripts/cache_vjepa_latents.py) with an auxiliary future-latent decoder.
+#   image:  pooled image critic (vjepa_image_critic, about 80M parameters): one-frame clips,
+#           mean-pooled patch tokens per camera, concatenated, plus a linear value head.
+#           See open_badger/models/vjepa.py for how the code and weights are fetched.
+#   latent: latent critics (latent_critic, factorized_latent_critic) over cached, unpooled clip latents
+#           (scripts/encode_latents.py) with an auxiliary future-latent decoder.
 
 model:
   checkpoint:
@@ -49,7 +49,7 @@ finetuning:
     decay_steps: null
 
 variants:
-  value_critic:
+  image:
     model:
       name: vjepa_image_critic
 
@@ -87,7 +87,7 @@ variants:
         full_finetune:
           train_mode: full
 
-  predictive:
+  latent:
     model:
       name: latent_critic
 
@@ -115,7 +115,7 @@ variants:
                    PickPlaceToasterToCounter, SlideDishwasherRack, TurnOffStove,
                    TurnOnElectricKettle, TurnOnMicrowave, TurnOnSinkFaucet]
 
-    predictive:
+    latent:
       width: 384
       depth: 4
       heads: 6

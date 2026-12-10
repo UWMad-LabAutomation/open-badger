@@ -9,10 +9,10 @@ from open_badger.data import (
     LatentWindowDataset,
     ReturnConfig,
     clip_end_frames,
+    critic_split,
     open_lerobot_dataset,
     read_frame_columns,
 )
-from open_badger.data import critic_split as prepare_critic_split
 from open_badger.training.datasets import held_out_test_episodes, split_validation
 
 VALUE_CONFIG = {"num_bins": 201, "step_penalty": 1.0, "failure_penalty": 600.0, "max_episode_length": 1200}
@@ -142,9 +142,9 @@ def test_test_split_is_stratified_and_excluded(tmp_path):
         e: {"success": e % 2 == 0, "task": "T", "source": "rollout", "split": "train"} for e in range(20)
     }
     records[99] = {"success": True, "task": "T", "source": "rollout", "split": "valid"}
-    test = prepare_critic_split.select_test_episodes(records, fraction=0.2, seed=0)
+    test = critic_split.select_test_episodes(records, fraction=0.2, seed=0)
     assert len(test) == 4 and sum(e % 2 == 0 for e in test) == 2 and 99 not in test
-    assert test == prepare_critic_split.select_test_episodes(records, fraction=0.2, seed=0)
+    assert test == critic_split.select_test_episodes(records, fraction=0.2, seed=0)
 
     path = tmp_path / "split.json"
     path.write_text(json.dumps({"test_episodes": test}))
@@ -154,7 +154,7 @@ def test_test_split_is_stratified_and_excluded(tmp_path):
 
 def test_quantile_stats_use_only_the_given_frames():
     columns = {"x": np.arange(20, dtype=np.float32).reshape(10, 2)}
-    stats = prepare_critic_split.quantile_stats(columns, {0: (0, 3)})
+    stats = critic_split.quantile_stats(columns, {0: (0, 3)})
     assert stats["x"]["q99"][0] < 4.0 + 1e-6
 
 

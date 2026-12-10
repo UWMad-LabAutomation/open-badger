@@ -1,4 +1,4 @@
-# RoboCasa atomic tasks for the predictive Q critic: anchor windows over cached V-JEPA latents.
+# RoboCasa atomic tasks for the latent Q critic: anchor windows over cached V-JEPA latents.
 
 source:
   backend: local
@@ -16,7 +16,7 @@ source_filter:
   sources: [rollout]
   policy_prefixes: [gr00t]
 
-# Fixed test episodes and train-only q01/q99 (scripts/prepare_critic_split.py).
+# Fixed test episodes and train-only q01/q99 (scripts/make_critic_split.py).
 split:
   path: datasets/robocasa-atomic-17/meta/critic_split.json
 

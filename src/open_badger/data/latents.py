@@ -1,4 +1,4 @@
-"""Frozen V-JEPA latent cache and the anchor-window dataset the predictive critic trains on.
+"""Frozen V-JEPA latent cache and the anchor-window dataset the latent critic trains on.
 
 The cache holds one clip per (episode, end frame): ``history_steps`` frames spaced
 ``history_stride`` frames apart and ending at that frame, encoded per camera. An anchor ``t``

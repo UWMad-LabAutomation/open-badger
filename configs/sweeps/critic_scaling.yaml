@@ -1,7 +1,7 @@
 # Critic scaling experiments, run back to back by scripts/run_sweep.py.
 # Sweep A varies the amount of training data over all 17 tasks. Sweep B varies the number of
 # tasks at a fixed number of training episodes and always evaluates on the same three core tasks.
-# Every experiment trains the original predictive Q critic from the same initialisation seed.
+# Every experiment trains the original latent Q critic from the same initialisation seed.
 
 name: critic_scaling
 output_root: outputs/sweeps/critic_scaling
@@ -24,7 +24,7 @@ shared:
       failure_penalty: 1050.0
       max_episode_length: 1050
       num_bins: 201
-    predictive:
+    latent:
       loss_weight: 10.0
     finetuning:
       optimizer:
@@ -40,7 +40,7 @@ require:
   value.max_episode_length: 1050
   value.step_penalty: 1.0
   value.num_bins: 201
-  predictive.loss_weight: 10.0
+  latent.loss_weight: 10.0
   input.use_actions: true
   training.epochs: 5
   training.gradient_accumulation_steps: 2
