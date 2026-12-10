@@ -26,7 +26,7 @@ s3:
   dataset_uri: s3://matt-open-badger-817210751739/open-badger/datasets/droid-box/
 
 training:
-  config: configs/training/train_value_critic.yaml
+  config: configs/training/critics/recap/qwen3.5-2b.yaml
   # Extra scripts/train.py arguments; empty trains for the model config's epochs. Pass
   # `--max-updates 50` after `--` on the command line for a short probe.
   args: []

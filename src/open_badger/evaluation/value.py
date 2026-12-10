@@ -11,7 +11,7 @@ critic trained without weighting (or with actions) is scored on the same phases;
 for critics trained with human demonstrations under the rollout-only data config. "Bin MAE" is
 ``expected_abs_bin_error``: mean |expected bin - target bin|.
 
-    python scripts/evaluate_value_critic.py         --config configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml         --checkpoint outputs/checkpoints/<run>/vjepa_predictive_q_critic/local/full_finetune/best --split valid"""
+    python scripts/evaluate_value_critic.py         --config configs/training/critics/latent/experiments/state_value_divergence_weighted.yaml         --checkpoint outputs/checkpoints/<run>/vjepa_predictive_q_critic/local/full_finetune/best --split valid"""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ METRICS = ("cross_entropy", "expected_return_mae", "normalized_return_mae", "sup
 
 GAP_METRICS = ("cross_entropy", "expected_return_mae", "normalized_return_mae")
 
-DEFAULT_PHASES_CONFIG = Path(__file__).resolve().parents[3] / "configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml"
+DEFAULT_PHASES_CONFIG = Path(__file__).resolve().parents[3] / "configs/training/critics/latent/experiments/state_value_divergence_weighted.yaml"
 
 SUBSETS = ("all", "autonomous", "human", "autonomous_success", "autonomous_failure")
 

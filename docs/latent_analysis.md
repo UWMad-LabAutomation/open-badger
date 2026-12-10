@@ -1,6 +1,6 @@
 # Latent distance analysis: when do successful and failed trajectories separate?
 
-`scripts/analyze_latent_distances.py` (config `configs/analysis/latent_distances.yaml`) measures, task by task and
+`scripts/analyze_latent_distances.py` (config `configs/analysis/distances.yaml`) measures, task by task and
 frame by frame, how distinguishable successful and failed episodes are in the frozen V-JEPA 2.1 latent cache. It
 only reads the cache. It changes no critic, checkpoint, reward or latent.
 

@@ -1,11 +1,11 @@
-# Value-critic training composition (see train.yaml for the MolmoAct2 policy).
+# dinov2 value-critic training composition (strategy head_only or full_finetune).
 
 model:
-  config: ../models/vla/qwen3.5-2b.yaml
-  strategy: lora
+  config: ../../../models/critics/dinov2-small.yaml
+  strategy: head_only
 
 data:
-  config: ../data/value_critic.yaml
+  config: ../../../data/value_critic.yaml
 
 training:
   logging:

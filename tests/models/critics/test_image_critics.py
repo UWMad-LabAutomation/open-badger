@@ -303,8 +303,8 @@ def test_vjepa_source_is_downloaded_once_and_unpacked_without_the_top_directory(
 
 @pytest.mark.parametrize(
     ("job", "name"),
-    [("train_dinov2_critic.yaml", "dinov2_image_critic"),
-     ("train_vjepa2_critic.yaml", "vjepa_image_critic")],
+    [("critics/image/dinov2.yaml", "dinov2_image_critic"),
+     ("critics/image/vjepa2.yaml", "vjepa_image_critic")],
 )
 @pytest.mark.parametrize("strategy", ["head_only", "full_finetune"])
 def test_training_configs_compose_for_both_strategies(job, name, strategy):

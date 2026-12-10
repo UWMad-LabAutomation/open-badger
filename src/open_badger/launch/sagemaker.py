@@ -86,7 +86,7 @@ def build_train_args(
     training = config.get("training", {}) or {}
     wandb = config.get("wandb", {}) or {}
     args = [
-        "--config", str(training.get("config", "configs/training/train.yaml")),
+        "--config", str(training.get("config", "configs/training/vla/molmoact2.yaml")),
         "--backend", "local",
         "--dataset-id", "local",
         "--data-root", DATASET_DIR,

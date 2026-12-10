@@ -4,13 +4,13 @@
 output_dir: outputs/advantage_labels
 
 # Training job whose data, anchors, task order and divergence onsets (supervision_weighting.onsets) define the universe.
-job: configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml
+job: configs/training/critics/latent/experiments/state_value_divergence_weighted.yaml
 
 critics:
   # Action-free V(s): read directly.
   state_value:
     kind: state
-    config: configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml
+    config: configs/training/critics/latent/experiments/state_value_divergence_weighted.yaml
     checkpoint: outputs/checkpoints/state-value-divergence-weighted/vjepa_predictive_q_critic/local/full_finetune/best
   # Action-conditioned Q(s, a): V(s) is the mean of Q over recorded chunks of other episodes of the same task.
   a100:

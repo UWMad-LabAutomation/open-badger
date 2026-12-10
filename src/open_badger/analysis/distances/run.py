@@ -384,7 +384,7 @@ def log_wandb(setup, summaries, macro, timesteps, plot_paths, comparison_paths) 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/analysis/latent_distances.yaml")
+    parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/analysis/distances.yaml")
     parser.add_argument("--stage", choices=("benchmark", "distances", "metrics", "all"), default="all")
     parser.add_argument("--task-set", help="Name from the config's task_sets (six, all17).")
     parser.add_argument("--tasks", nargs="+", help="Individual tasks; overrides --task-set.")

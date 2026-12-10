@@ -186,7 +186,7 @@ def test_shipped_critic_configs_compose():
     from open_badger.config import load_training_config
 
     model_config, data_config = load_training_config(
-        REPO_ROOT / "configs/training/train_value_critic.yaml"
+        REPO_ROOT / "configs/training/critics/recap/qwen3.5-2b.yaml"
     )
 
     value = model_config["value"]
@@ -420,7 +420,7 @@ def test_validation_split_comes_from_the_outcomes_file(tmp_path, synthetic_lerob
 def test_robocasa_data_config_composes_with_every_critic_job():
     from open_badger.config import load_training_config
 
-    for job in ("train_value_critic", "train_dinov2_critic", "train_vjepa2_critic"):
+    for job in ("critics/recap/qwen3.5-2b", "critics/image/dinov2", "critics/image/vjepa2"):
         model_config, data_config = load_training_config(
             REPO_ROOT / f"configs/training/{job}.yaml",
             data_config_path=REPO_ROOT / "configs/data/robocasa_value_critic.yaml",

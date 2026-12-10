@@ -12,8 +12,8 @@ Stages (each reads what the earlier ones wrote under ``output_dir``; none trains
   divergence onset, temporal profiles, noise and agreement between critics.
 * ``curves``  value and advantage curves with camera frames of a held-out success and failure of the configured tasks.
 
-    python scripts/generate_advantage_labels.py --config configs/analysis/advantage_labels.yaml --stages counts
-    python scripts/generate_advantage_labels.py --config configs/analysis/advantage_labels.yaml --stages infer labels analyze curves
+    python scripts/generate_advantage_labels.py --config configs/analysis/advantages.yaml --stages counts
+    python scripts/generate_advantage_labels.py --config configs/analysis/advantages.yaml --stages infer labels analyze curves
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def read_config(path: Path) -> dict[str, Any]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", type=Path, default=Path("configs/analysis/advantage_labels.yaml"))
+    parser.add_argument("--config", type=Path, default=Path("configs/analysis/advantages.yaml"))
     parser.add_argument("--stages", nargs="+", choices=STAGES, default=list(STAGES))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--batch-size", type=int)

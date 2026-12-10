@@ -439,7 +439,7 @@ def fake_repo(tmp_path, monkeypatch):
     write_states(dataset, states)
     (dataset / "meta/episode_outcomes.json").write_text(json.dumps({"episodes": episodes}))
     (dataset / "meta/critic_split.json").write_text(json.dumps({"test_episodes": test}))
-    config = yaml.safe_load((REPO / "configs/analysis/all_episode_divergence.yaml").read_text())
+    config = yaml.safe_load((REPO / "configs/analysis/divergence.yaml").read_text())
     config["output_root"] = "outputs/divergence"
     config["tokens"] = {"temporal": 2, "rows": 1, "cols": 1}
     config["distance"].update(device="cpu", method="tiled", io_threads=2, verify_samples=4)

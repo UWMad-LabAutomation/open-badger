@@ -6,7 +6,7 @@ encoded once. Each camera's clip is ``observation_history_steps`` frames spaced
 its first frame. Episodes already in the cache are skipped, so an interrupted run resumes.
 
 Usage:
-    python scripts/cache_vjepa_latents.py --config configs/training/train_vjepa_predictive_critic.yaml
+    python scripts/cache_vjepa_latents.py --config configs/training/critics/latent/q_critic.yaml
     python scripts/cache_vjepa_latents.py --config ... --image-size 256 --output /tmp/c256 --episodes 0 1 2
 """
 

@@ -5,7 +5,7 @@ penalties against the ground truth recomputed for each penalty, the future-laten
 advantage estimates. Does not choose a failure penalty: return error falls mechanically as the
 penalty shrinks, so the choice rests on downstream policy improvement.
 
-    python scripts/evaluate_factorized_critic.py         --config configs/training/train_vjepa_factorized_critic.yaml         --checkpoint outputs/checkpoints/<run>/<model>/<dataset>/full_finetune/best --split test"""
+    python scripts/evaluate_factorized_critic.py         --config configs/training/critics/latent/factorized.yaml         --checkpoint outputs/checkpoints/<run>/<model>/<dataset>/full_finetune/best --split test"""
 
 from __future__ import annotations
 

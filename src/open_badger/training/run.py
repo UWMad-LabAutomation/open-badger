@@ -103,7 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path(__file__).resolve().parents[3] / "configs/training/train.yaml",
+        default=Path(__file__).resolve().parents[3] / "configs/training/vla/molmoact2.yaml",
         help="High-level training YAML config.",
     )
     parser.add_argument(

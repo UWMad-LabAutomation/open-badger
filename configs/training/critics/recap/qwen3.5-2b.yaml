@@ -1,12 +1,11 @@
-# vjepa2 value-critic training composition (strategy head_only or full_finetune).
+# Value-critic training composition (see vla/molmoact2.yaml for the MolmoAct2 policy).
 
 model:
-  config: ../models/critics/vjepa2.1-vitb.yaml
-  variant: value_critic
-  strategy: head_only
+  config: ../../../models/vla/qwen3.5-2b.yaml
+  strategy: lora
 
 data:
-  config: ../data/value_critic.yaml
+  config: ../../../data/value_critic.yaml
 
 training:
   logging:

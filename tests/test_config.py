@@ -13,7 +13,7 @@ def test_load_training_config_composes_referenced_model_and_data_configs():
     repository_root = Path(__file__).resolve().parents[1]
 
     model_config, data_config = load_training_config(
-        repository_root / "configs/training/train.yaml"
+        repository_root / "configs/training/vla/molmoact2.yaml"
     )
 
     assert model_config["model"]["name"] == "molmoact2"
@@ -28,7 +28,7 @@ def test_load_training_config_supports_strategy_override():
     repository_root = Path(__file__).resolve().parents[1]
 
     model_config, _ = load_training_config(
-        repository_root / "configs/training/train.yaml",
+        repository_root / "configs/training/vla/molmoact2.yaml",
         strategy="full_finetune",
     )
 
@@ -76,7 +76,7 @@ def test_action_expert_only_is_a_finetuning_strategy():
     repository_root = Path(__file__).resolve().parents[1]
 
     model_config, _ = load_training_config(
-        repository_root / "configs/training/train.yaml",
+        repository_root / "configs/training/vla/molmoact2.yaml",
         strategy="action_expert_only",
     )
 
@@ -89,7 +89,7 @@ def test_action_expert_only_is_independent_of_full_finetune_method():
     repository_root = Path(__file__).resolve().parents[1]
 
     model_config, _ = load_training_config(
-        repository_root / "configs/training/train.yaml",
+        repository_root / "configs/training/vla/molmoact2.yaml",
         strategy="full_finetune",
     )
 

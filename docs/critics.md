@@ -90,12 +90,12 @@ critics are in `configs/models/critics/`; they are not VLAs, so they are not und
 
 | Job (`configs/training/`) | What it is |
 |---|---|
-| `train_vjepa_predictive_critic.yaml` | Reference 17-task Q critic. Penalty 1200, support [-2400, 0], batch 32, validation every 500. Keep unchanged for reproducibility. |
-| `train_vjepa_predictive_critic_penalty600.yaml` | Same critic, penalty 600, support [-1650, 0], batch 64 x 2 accumulation, schedule scaled to the larger batch |
-| `train_vjepa_factorized_critic.yaml` | Factorized critic, action conditioned. Support [0, 1050] steps, batch 64 x 2, best snapshot by validation return MAE at C=1200 |
-| `train_vjepa_factorized_critic_state_only.yaml` | Identical but `use_actions: false`; the `V(s)` critic for advantages |
-| `train_vjepa_predictive_critic_droid.yaml` | Q critic on the 40-episode DROID set (384 px cache, one task) |
-| `train_value_critic.yaml`, `train_dinov2_critic.yaml`, `train_vjepa2_critic.yaml` | Older pooled single-frame critics (Qwen3.5, DINOv2, V-JEPA) |
+| `critics/latent/q_critic.yaml` | Reference 17-task Q critic. Penalty 1200, support [-2400, 0], batch 32, validation every 500. Keep unchanged for reproducibility. |
+| `critics/latent/experiments/q_critic_penalty600.yaml` | Same critic, penalty 600, support [-1650, 0], batch 64 x 2 accumulation, schedule scaled to the larger batch |
+| `critics/latent/factorized.yaml` | Factorized critic, action conditioned. Support [0, 1050] steps, batch 64 x 2, best snapshot by validation return MAE at C=1200 |
+| `critics/latent/experiments/factorized_state_only.yaml` | Identical but `use_actions: false`; the `V(s)` critic for advantages |
+| `critics/latent/experiments/q_critic_droid.yaml` | Q critic on the 40-episode DROID set (384 px cache, one task) |
+| `critics/recap/qwen3.5-2b.yaml`, `critics/image/dinov2.yaml`, `critics/image/vjepa2.yaml` | Older pooled single-frame critics (Qwen3.5, DINOv2, V-JEPA) |
 
 Shared settings of the RoboCasa critics (`configs/data/robocasa_predictive_critic.yaml`, `vjepa2.1-vitb.yaml`):
 256 px, cameras `robot0_agentview_left/right` and `robot0_eye_in_hand`, anchor stride 16, history 4 frames at
@@ -120,7 +120,7 @@ Source: the RoboCasa `pretrain_atomic` release, one `<Task>/lerobot` directory p
 # 3. fixed test split and train-only q01/q99 (refuses to overwrite without --force)
 ./container.sh run python3 scripts/prepare_critic_split.py --root datasets/robocasa-atomic-17
 # 4. latent cache (GPU, about 255 GB at 256 px)
-./container.sh run python3 scripts/cache_vjepa_latents.py --config configs/training/train_vjepa_predictive_critic.yaml
+./container.sh run python3 scripts/cache_vjepa_latents.py --config configs/training/critics/latent/q_critic.yaml
 ```
 
 Facts about the data:
@@ -150,7 +150,7 @@ docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --
   -v $PWD:/workspace/open-badger -w /workspace/open-badger \
   -e HF_HOME=/workspace/open-badger/.cache/huggingface -e WANDB_API_KEY \
   open-badger:dev scripts/train.py \
-  --config configs/training/train_vjepa_factorized_critic.yaml \
+  --config configs/training/critics/latent/factorized.yaml \
   --checkpoint-dir outputs/checkpoints/factorized-17task \
   --wandb --wandb-run-name factorized-17task
 ```

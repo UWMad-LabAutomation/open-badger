@@ -193,7 +193,7 @@ def fake_repo(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
             index += 1
     (dataset / "meta/episode_outcomes.json").write_text(json.dumps({"episodes": episodes}))
     (dataset / "meta/critic_split.json").write_text(json.dumps({"test_episodes": test}))
-    config = yaml.safe_load((REPO / "configs/analysis/latent_distances.yaml").read_text())
+    config = yaml.safe_load((REPO / "configs/analysis/distances.yaml").read_text())
     config["output_root"] = "outputs/latent_analysis"
     config["distance"].update(device="cpu", method="tiled", io_threads=2, feature_chunk=8)
     config["metrics"].update(neighbor_counts=[2, 4], conditioned_counts=[2, 3], headline_k=2, separation_k=2, min_per_class=3)
@@ -312,7 +312,7 @@ def test_plots_and_comparisons_are_written(tmp_path, monkeypatch):
 
 
 def test_shipped_config_selects_the_original_six_tasks():
-    config = yaml.safe_load((REPO / "configs/analysis/latent_distances.yaml").read_text())
+    config = yaml.safe_load((REPO / "configs/analysis/distances.yaml").read_text())
     assert config["task_sets"]["six"] == [
         "CoffeeSetupMug", "OpenCabinet", "OpenDrawer", "PickPlaceCounterToCabinet",
         "PickPlaceDrawerToCounter", "TurnOnSinkFaucet",

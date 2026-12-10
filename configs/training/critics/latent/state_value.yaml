@@ -13,10 +13,10 @@
 # supervision_weighting block is evaluation-only: profile uniform trains with weight 1 and its onsets
 # (the divergence-weighted run's onsets, from the training-set 75% visual / 25% proprioceptive joint
 # channel) only define the phases of the validation metrics. Compare configs/training/
-# train_vjepa_state_value_critic_divergence_weighted.yaml, which weights the loss with them.
+# critics/latent/experiments/state_value_divergence_weighted.yaml, which weights the loss with them.
 
 model:
-  config: ../models/critics/vjepa2.1-vitb.yaml
+  config: ../../../models/critics/vjepa2.1-vitb.yaml
   variant: predictive
   strategy: full_finetune
   overrides:
@@ -76,7 +76,7 @@ model:
         learning_rate: 3.0e-4
 
 data:
-  config: ../data/robocasa_predictive_critic.yaml
+  config: ../../../data/robocasa_predictive_critic.yaml
   overrides:
     source_filter: null
     loader:

@@ -6,7 +6,7 @@ Reports the change in expected duration, failure probability, reconstructed retu
 future latents. A large change shows the critic reads its actions; it does not show the actions
 are used correctly, and a small one means they are ignored.
 
-    python scripts/evaluate_action_sensitivity.py         --config configs/training/train_vjepa_factorized_critic.yaml         --checkpoint outputs/checkpoints/<run>/<model>/<dataset>/full_finetune/best --split test"""
+    python scripts/evaluate_action_sensitivity.py         --config configs/training/critics/latent/factorized.yaml         --checkpoint outputs/checkpoints/<run>/<model>/<dataset>/full_finetune/best --split test"""
 
 from __future__ import annotations
 

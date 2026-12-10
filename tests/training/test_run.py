@@ -76,7 +76,7 @@ def test_validation_metrics_are_filed_so_the_headline_losses_stand_alone():
 
 def test_gradient_checkpointing_cli_override_targets_selected_strategy():
     model_config, _ = load_training_config(
-        Path(__file__).resolve().parents[2] / "configs/training/train.yaml",
+        Path(__file__).resolve().parents[2] / "configs/training/vla/molmoact2.yaml",
         strategy="lora",
     )
 

@@ -1,10 +1,10 @@
 # State-only factorized V-JEPA critic on RoboCasa: the factorized critic with no action tokens, so
 # it estimates V(s) from the observations, state history and task. It is the state-value critic for
 # the offline advantages (evaluate_factorized_critic.py --state-critic-*). Everything else matches
-# train_vjepa_factorized_critic.yaml.
+# critics/latent/factorized.yaml.
 
 model:
-  config: ../models/critics/vjepa2.1-vitb.yaml
+  config: ../../../../models/critics/vjepa2.1-vitb.yaml
   variant: predictive
   strategy: full_finetune
   overrides:
@@ -34,7 +34,7 @@ model:
         warmup_steps: 180
 
 data:
-  config: ../data/robocasa_predictive_critic.yaml
+  config: ../../../../data/robocasa_predictive_critic.yaml
   overrides:
     loader:
       batch_size: 64

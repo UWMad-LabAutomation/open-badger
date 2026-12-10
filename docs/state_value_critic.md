@@ -5,7 +5,7 @@ latents, trained with the plain cross-entropy loss. Its values feed the offline 
 `scripts/generate_advantage_labels.py`. Divergence weighting is applied to the advantage-conditioned policy
 objective, not to this critic.
 
-Config: `configs/training/train_vjepa_state_value_critic_uniform.yaml`. It is the A_100 recipe of
+Config: `configs/training/critics/latent/state_value.yaml`. It is the A_100 recipe of
 `configs/sweeps/critic_scaling.yaml` with the changes listed under "Differences from A_100".
 
 ```bash
@@ -14,7 +14,7 @@ docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --
   -e PYTHONPATH=/workspace/open-badger/src:/workspace/open-badger \
   -e HF_HOME=/workspace/open-badger/.cache/huggingface -e WANDB_API_KEY \
   open-badger:dev scripts/train.py \
-  --config configs/training/train_vjepa_state_value_critic_uniform.yaml --all-sources \
+  --config configs/training/critics/latent/state_value.yaml --all-sources \
   --checkpoint-dir outputs/checkpoints/state-value-uniform \
   --wandb --wandb-run-name state-value-uniform
 ```

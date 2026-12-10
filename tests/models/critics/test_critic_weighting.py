@@ -7,8 +7,8 @@ from open_badger.config import load_training_config
 from open_badger.models.critics.weighting import SupervisionWeighting, phase_ratios
 
 REPO = Path(__file__).resolve().parents[3]
-JOB = REPO / "configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml"
-UNIFORM_JOB = REPO / "configs/training/train_vjepa_state_value_critic_uniform.yaml"
+JOB = REPO / "configs/training/critics/latent/experiments/state_value_divergence_weighted.yaml"
+UNIFORM_JOB = REPO / "configs/training/critics/latent/state_value.yaml"
 TASKS = ["A", "B", "C"]
 
 

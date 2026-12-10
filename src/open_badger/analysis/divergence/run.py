@@ -13,7 +13,7 @@ much farther failed than successful rollouts are from the humans (statistics und
 the human-human distances (``hh__``), so all six distance distributions HH, SS, FF, HS, HF, SF exist.
 
 Stages (each resumes from its saved files): verify, benchmark, visual, state, joint, cohort,
-temporal, reference, plots, report. See configs/analysis/all_episode_divergence.yaml.
+temporal, reference, plots, report. See configs/analysis/divergence.yaml.
 """
 
 from __future__ import annotations
@@ -895,7 +895,7 @@ def run_report(setup: PopulationSetup) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/analysis/all_episode_divergence.yaml")
+    parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/analysis/divergence.yaml")
     parser.add_argument("--stage", nargs="+", choices=(*STAGES, "all"), help="Stages to run (default: the config's stages).")
     parser.add_argument("--task-set")
     parser.add_argument("--tasks", nargs="+")

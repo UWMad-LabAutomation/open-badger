@@ -5,7 +5,7 @@
 # by every task set, so running all17 after six only computes the other tasks.
 
 # A job whose data config names the cache, dataset root, outcomes and the fixed test split.
-job: configs/training/train_vjepa_predictive_critic.yaml
+job: configs/training/critics/latent/q_critic.yaml
 output_root: outputs/latent_analysis
 
 task_set: six

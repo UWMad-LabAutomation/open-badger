@@ -4,7 +4,7 @@
 # of 128; try 128 with accumulation 1 if memory allows.
 
 model:
-  config: ../models/critics/vjepa2.1-vitb.yaml
+  config: ../../../models/critics/vjepa2.1-vitb.yaml
   variant: predictive
   strategy: full_finetune
   overrides:
@@ -32,7 +32,7 @@ model:
         warmup_steps: 180
 
 data:
-  config: ../data/robocasa_predictive_critic.yaml
+  config: ../../../data/robocasa_predictive_critic.yaml
   overrides:
     loader:
       batch_size: 64

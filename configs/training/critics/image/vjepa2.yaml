@@ -1,12 +1,12 @@
-# Model-agnostic high-level training composition.
-# This file selects configs; model-specific settings stay in the referenced files.
+# vjepa2 value-critic training composition (strategy head_only or full_finetune).
 
 model:
-  config: ../models/vla/molmoact2.yaml
-  strategy: lora
+  config: ../../../models/critics/vjepa2.1-vitb.yaml
+  variant: value_critic
+  strategy: head_only
 
 data:
-  config: ../data/data_reader.yaml
+  config: ../../../data/value_critic.yaml
 
 training:
   logging:

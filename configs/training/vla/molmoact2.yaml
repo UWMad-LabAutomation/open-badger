@@ -1,11 +1,12 @@
-# dinov2 value-critic training composition (strategy head_only or full_finetune).
+# Model-agnostic high-level training composition.
+# This file selects configs; model-specific settings stay in the referenced files.
 
 model:
-  config: ../models/critics/dinov2-small.yaml
-  strategy: head_only
+  config: ../../models/vla/molmoact2.yaml
+  strategy: lora
 
 data:
-  config: ../data/value_critic.yaml
+  config: ../../data/data_reader.yaml
 
 training:
   logging:

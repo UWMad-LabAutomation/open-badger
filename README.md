@@ -241,9 +241,9 @@ over 201 return classes, trained with cross-entropy on the observed return class
 
    ```bash
    ./container.sh run python3 scripts/train.py \
-     --config configs/training/train_value_critic.yaml --vla-smoke-test
+     --config configs/training/critics/recap/qwen3.5-2b.yaml --vla-smoke-test
    ./container.sh run python3 scripts/train.py \
-     --config configs/training/train_value_critic.yaml --max-updates 1000
+     --config configs/training/critics/recap/qwen3.5-2b.yaml --max-updates 1000
    ```
 
 Robot state and the action chunk are written into the prompt as text (quantized to
@@ -290,10 +290,10 @@ cache first; the whole path is:
 ```bash
 ./container.sh run python3 scripts/convert_robocasa.py --source datasets/robocasa/pretrain_atomic --output datasets/robocasa-atomic-17
 ./container.sh run python3 scripts/prepare_critic_split.py --root datasets/robocasa-atomic-17
-./container.sh run python3 scripts/cache_vjepa_latents.py --config configs/training/train_vjepa_predictive_critic.yaml
-./container.sh run python3 scripts/train.py --config configs/training/train_vjepa_factorized_critic.yaml \
+./container.sh run python3 scripts/cache_vjepa_latents.py --config configs/training/critics/latent/q_critic.yaml
+./container.sh run python3 scripts/train.py --config configs/training/critics/latent/factorized.yaml \
   --checkpoint-dir outputs/checkpoints/my-run --wandb --wandb-run-name my-run
-./container.sh run python3 scripts/evaluate_factorized_critic.py --config configs/training/train_vjepa_factorized_critic.yaml \
+./container.sh run python3 scripts/evaluate_factorized_critic.py --config configs/training/critics/latent/factorized.yaml \
   --checkpoint outputs/checkpoints/my-run/vjepa_factorized_critic/local/full_finetune/best --split test
 ```
 
@@ -324,7 +324,7 @@ and `action_expert_learning_rate` to the corresponding parameters.
 
 ## Configuration
 
-- [`configs/training/train.yaml`](configs/training/train.yaml) selects the model,
+- [`configs/training/vla/molmoact2.yaml`](configs/training/vla/molmoact2.yaml) selects the model,
   fine-tuning strategy, data config, and shared experiment-logging defaults.
 - [`configs/models/vla/molmoact2.yaml`](configs/models/vla/molmoact2.yaml)
   contains the checkpoint, runtime, action limits, and training settings.

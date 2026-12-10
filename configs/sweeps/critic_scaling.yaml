@@ -5,7 +5,7 @@
 
 name: critic_scaling
 output_root: outputs/sweeps/critic_scaling
-base_job: configs/training/train_vjepa_predictive_critic_penalty600.yaml
+base_job: configs/training/critics/latent/experiments/q_critic_penalty600.yaml
 
 # Initialisation and data-order seed (training.seed), identical in every experiment.
 seed: 42

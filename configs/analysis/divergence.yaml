@@ -2,7 +2,7 @@
 # demonstrations as a separate reference population. The statistics match the earlier six-task audit, so the numbers
 # stay comparable with it (the train set of the verify stage reproduces that audit).
 
-job: configs/training/train_vjepa_predictive_critic.yaml
+job: configs/training/critics/latent/q_critic.yaml
 output_root: outputs/all_episode_divergence
 
 # Stages run when --stage is not given; every stage can also be run alone and resumes from its files.

@@ -137,7 +137,7 @@ def test_optimizer_and_checkpoint_cover_every_parameter(critic):
 
 def test_shipped_configs_compose():
     model_config, data_config = load_training_config(
-        Path(__file__).resolve().parents[3] / "configs/training/train_vjepa_predictive_critic.yaml"
+        Path(__file__).resolve().parents[3] / "configs/training/critics/latent/q_critic.yaml"
     )
     assert model_config["model"]["name"] == "latent_critic"
     assert data_config["sampling"]["observation_history_steps"] == 4
@@ -149,7 +149,7 @@ def test_shipped_configs_compose():
 
 def test_droid_job_overrides_the_shared_predictive_variant():
     model_config, _ = load_training_config(
-        Path(__file__).resolve().parents[3] / "configs/training/train_vjepa_predictive_critic_droid.yaml"
+        Path(__file__).resolve().parents[3] / "configs/training/critics/latent/experiments/q_critic_droid.yaml"
     )
     assert model_config["model"]["name"] == "latent_critic"
     assert model_config["input"]["image_size"] == [384, 384]
@@ -186,8 +186,8 @@ def test_penalty_600_job_is_the_17_task_q_critic_with_only_the_intended_changes(
     )
 
     root = Path(__file__).resolve().parents[3] / "configs/training"
-    job, _ = load_training_config(root / "train_vjepa_predictive_critic_penalty600.yaml")
-    expected, _ = load_training_config(root / "train_vjepa_predictive_critic.yaml")
+    job, _ = load_training_config(root / "critics/latent/experiments/q_critic_penalty600.yaml")
+    expected, _ = load_training_config(root / "critics/latent/q_critic.yaml")
     expected = copy.deepcopy(expected)
     expected["value"].update(failure_penalty=600.0, max_episode_length=1050)
     expected["training"]["gradient_accumulation_steps"] = 2
@@ -397,7 +397,7 @@ def test_job_overrides_apply_to_the_data_config_too(tmp_path):
 
 
 def test_shipped_factorized_job_composes_and_leaves_the_baseline_alone():
-    model, data = load_training_config(REPO / "configs/training/train_vjepa_factorized_critic.yaml")
+    model, data = load_training_config(REPO / "configs/training/critics/latent/factorized.yaml")
     assert model["model"]["name"] == "factorized_latent_critic"
     assert data["loader"]["batch_size"] == 64 and model["training"]["gradient_accumulation_steps"] == 2
     assert model["value"]["max_episode_length"] == 1050 and model["value"]["outcome_weight"] == 1.0
@@ -410,16 +410,16 @@ def test_shipped_factorized_job_composes_and_leaves_the_baseline_alone():
     assert model["finetuning"]["optimizer"]["learning_rate"] == 3.0e-4
     assert model["training"]["epochs"] == 5 and len(model["input"]["task_names"]) == 17
     assert data["latents"]["cache_dir"] == "datasets/robocasa-atomic-17-vjepa256"
-    baseline, baseline_data = load_training_config(REPO / "configs/training/train_vjepa_predictive_critic.yaml")
+    baseline, baseline_data = load_training_config(REPO / "configs/training/critics/latent/q_critic.yaml")
     assert baseline["model"]["name"] == "latent_critic"
     assert baseline_data["loader"]["batch_size"] == 32 and baseline["value"]["max_episode_length"] == 1200
     assert "best_metric" not in baseline["training"]["checkpointing"]
 
 
 def test_state_only_job_differs_from_the_action_job_only_in_the_action_input():
-    with_actions, data = load_training_config(REPO / "configs/training/train_vjepa_factorized_critic.yaml")
+    with_actions, data = load_training_config(REPO / "configs/training/critics/latent/factorized.yaml")
     state_only, state_data = load_training_config(
-        REPO / "configs/training/train_vjepa_factorized_critic_state_only.yaml"
+        REPO / "configs/training/critics/latent/experiments/factorized_state_only.yaml"
     )
     assert with_actions["input"]["use_actions"] is True and state_only["input"]["use_actions"] is False
     with_actions["input"]["use_actions"] = False

@@ -29,7 +29,7 @@ def make_config(**overrides):
         "max_runtime_seconds": 3600,
         "spot": {"enabled": True, "max_wait_seconds": 7200},
         "s3": {"bucket": "my-bucket", "prefix": "ob", "dataset_uri": "s3://my-bucket/datasets/d"},
-        "training": {"config": "configs/training/train_value_critic.yaml", "args": ["--max-updates", "5"]},
+        "training": {"config": "configs/training/critics/recap/qwen3.5-2b.yaml", "args": ["--max-updates", "5"]},
         "wandb": {"enabled": True, "project": "proj", "group": "grp"},
     }
     config.update(overrides)
@@ -79,7 +79,7 @@ def test_entrypoint_unpacks_code_then_trains_with_cloud_paths_and_wandb_identity
     assert "tar -xzf /opt/ml/input/data/code/code.tar.gz -C /workspace/open-badger" in script
     assert script.endswith('exec python3 scripts/train.py "$@"')
     # Every training argument is its own element, in order, with no shell quoting involved.
-    assert args[:2] == ["--config", "configs/training/train_value_critic.yaml"]
+    assert args[:2] == ["--config", "configs/training/critics/recap/qwen3.5-2b.yaml"]
     assert ["--data-root", "/opt/ml/input/data/dataset"] == args[args.index("--data-root"):][:2]
     assert ["--checkpoint-dir", "/opt/ml/checkpoints"] == args[args.index("--checkpoint-dir"):][:2]
     assert ["--resume-from", "auto"] == args[args.index("--resume-from"):][:2]
