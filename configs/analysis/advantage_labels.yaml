@@ -1,0 +1,45 @@
+# Offline n-step advantage labels for advantage-conditioned VLA post-training (scripts/generate_advantage_labels.py).
+# Scores every anchor chunk of every episode with both critics. Nothing is trained.
+
+output_dir: outputs/advantage_labels
+
+# Training job whose data, anchors, task order and divergence onsets (supervision_weighting.onsets) define the universe.
+job: configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml
+
+critics:
+  # Action-free V(s): read directly.
+  state_value:
+    kind: state
+    config: configs/training/train_vjepa_state_value_critic_divergence_weighted.yaml
+    checkpoint: outputs/checkpoints/state-value-divergence-weighted/vjepa_predictive_q_critic/local/full_finetune/best
+  # Action-conditioned Q(s, a): V(s) is the mean of Q over recorded chunks of other episodes of the same task.
+  a100:
+    kind: q
+    config: outputs/sweeps/critic_scaling/A_100/job.yaml
+    checkpoint: outputs/sweeps/critic_scaling/A_100/checkpoints/vjepa_predictive_q_critic/local/full_finetune/best
+
+advantage:
+  n_step: 16
+  # Half-width of the "no signal" band of the advantage, in return units (one return bin is 10.5).
+  near_zero: 10.5
+
+marginalization:
+  samples: 8
+  seed: 0
+  # Sources whose recorded chunks form the action pool.
+  pool_sources: [rollout]
+
+# Loss weight of the advantage-conditioned flow-matching term by chunk position relative to the task's divergence onset.
+chunk_weights:
+  before: 0.25
+  crossing: 1.0
+  after: 1.0
+  no_onset: 1.0
+
+curves:
+  tasks: [CoffeeSetupMug, PickPlaceCounterToCabinet, OpenDrawer]
+  # Frames of each trajectory shown with camera images.
+  images: 8
+  # Optional {Task: {success: <episode>, failure: <episode>}}; default is the median-length held-out rollout of each outcome.
+  episodes: {}
+  dpi: 130
