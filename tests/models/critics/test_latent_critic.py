@@ -9,20 +9,20 @@ import pytest
 import torch
 from torch.utils.data import Dataset, Subset
 
+from open_badger.config import load_training_config
 from open_badger.data.returns import ground_truth_return, reconstruct_return
-from open_badger.models import FactorizedLatentCritic, LatentCritic, ModelRegistry
-from open_badger.training.checkpointing import TrainingCheckpointManager
-from open_badger.training.critic_evaluation import (
+from open_badger.evaluation import factorized as eval_script
+from open_badger.evaluation import sensitivity as action_script
+from open_badger.evaluation.metrics import (
     ActionPool,
     advantage_summary,
     auroc,
     monte_carlo_advantage,
     n_step_advantage,
 )
+from open_badger.models import FactorizedLatentCritic, LatentCritic, ModelRegistry
+from open_badger.training.checkpointing import TrainingCheckpointManager
 from open_badger.training.loop import build_optimizer, evaluate, train
-from open_badger.config import load_training_config
-from scripts import evaluate_action_sensitivity as action_script
-from scripts import evaluate_factorized_critic as eval_script
 
 CAMERAS, TOKENS, EMBED, HORIZON, HISTORY = 2, 4, 16, 3, 2
 

@@ -15,7 +15,7 @@ from open_badger.analysis.advantages import (
     nstep_advantages,
     phase_weights,
 )
-from open_badger.training.critic_evaluation import n_step_advantage
+from open_badger.evaluation.metrics import n_step_advantage
 
 STRIDE, STEP, PENALTY = 16, 1.0, 1050.0
 

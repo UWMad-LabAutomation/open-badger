@@ -10,6 +10,7 @@ from typing import Any
 
 from torch.utils.data import Dataset, Subset
 
+from open_badger.config import load_training_config
 from open_badger.data import (
     OUTCOMES_RELATIVE_PATH,
     DatasetMetadata,
@@ -28,7 +29,6 @@ from open_badger.data import (
     split_validation_episodes,
 )
 from open_badger.training.loop import seed_training
-from open_badger.config import load_training_config
 
 
 def apply_gradient_checkpointing_override(

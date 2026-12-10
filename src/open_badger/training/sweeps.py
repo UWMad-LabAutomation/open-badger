@@ -28,9 +28,9 @@ from typing import Any
 
 import yaml
 
+from open_badger.config import _deep_merge, load_training_config
 from open_badger.data.provenance import excluded_episodes
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records
-from open_badger.config import _deep_merge, load_training_config
 
 DATASET_SIZE = "dataset_size"
 TASK_DIVERSITY = "task_diversity"

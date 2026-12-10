@@ -41,11 +41,11 @@ from open_badger.analysis.distances import (  # noqa: E402
 )
 from open_badger.analysis.metrics import MetricConfig, observation_metrics  # noqa: E402
 from open_badger.analysis.pipeline import macro_timesteps, task_tables  # noqa: E402
+from open_badger.config import load_training_config  # noqa: E402
 from open_badger.data.latents import LatentCache  # noqa: E402
 from open_badger.data.lerobot import observation_history_stride  # noqa: E402
 from open_badger.data.provenance import excluded_episodes  # noqa: E402
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records  # noqa: E402
-from open_badger.config import load_training_config  # noqa: E402
 
 
 class Setup:

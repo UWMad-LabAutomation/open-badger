@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from open_badger.training.critic_evaluation import auroc
+from open_badger.evaluation.metrics import auroc
 
 
 @dataclass(frozen=True)

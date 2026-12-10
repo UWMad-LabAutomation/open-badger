@@ -65,8 +65,8 @@ from open_badger.analysis.tokens import (  # noqa: E402
     token_distances,
     verification_error,
 )
-from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records  # noqa: E402
 from open_badger.config import load_training_config  # noqa: E402
+from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records  # noqa: E402
 
 STAGES = ("verify", "benchmark", "visual", "state", "joint", "cohort", "temporal", "reference", "plots", "report")
 GROUP_CODE = {g: i for i, g in enumerate(GROUPS)}

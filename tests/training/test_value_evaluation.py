@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from scripts.evaluate_value_critic import (
+from open_badger.evaluation.value import (
     generalization_gap,
     phase_tables,
     summarize,

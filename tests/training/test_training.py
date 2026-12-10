@@ -5,11 +5,17 @@ import pytest
 import torch
 from torch.utils.data import DataLoader, Dataset
 
+from open_badger.config import load_training_config
 from open_badger.data import open_lerobot_dataset
 from open_badger.training.checkpointing import TrainingCheckpointManager
 from open_badger.training.datasets import apply_gradient_checkpointing_override
-from open_badger.training.loop import build_optimizer, build_training_dataloader, evaluate, seed_training, train
-from open_badger.config import load_training_config
+from open_badger.training.loop import (
+    build_optimizer,
+    build_training_dataloader,
+    evaluate,
+    seed_training,
+    train,
+)
 from open_badger.training.run import build_parser, file_validation_metrics
 
 

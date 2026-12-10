@@ -42,7 +42,7 @@ from open_badger.analysis.advantages import (
     phase_weights,
 )
 from open_badger.data import OUTCOMES_RELATIVE_PATH, load_episode_records
-from open_badger.training.critic_evaluation import advantage_summary, auroc
+from open_badger.evaluation.metrics import advantage_summary, auroc
 
 STAGES = ("counts", "infer", "labels", "analyze", "curves")
 SPLITS = ("train", "valid", "test")
@@ -150,10 +150,9 @@ def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, wo
     from torch.utils.data import ConcatDataset, DataLoader
 
     from open_badger.data import classes_to_returns, episode_sources
+    from open_badger.evaluation.loading import load_critic, loader_options
     from open_badger.training.datasets import prepare_training_data
     from open_badger.training.run import build_parser
-    from scripts.evaluate_factorized_critic import load_critic
-    from scripts.evaluate_value_critic import loader_options
 
     args = build_parser().parse_args(["--config", str(config["job"]), "--all-sources"])
     _, data_config, train_set, metadata, valid = prepare_training_data(args, held_out="valid")
