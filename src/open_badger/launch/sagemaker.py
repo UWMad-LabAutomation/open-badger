@@ -17,6 +17,7 @@ import yaml
 
 IMAGE_ROOT = "/workspace/open-badger"
 DATASET_DIR = "/opt/ml/input/data/dataset"
+INPUTS_DIR = "/opt/ml/input/data/inputs"
 CODE_ARCHIVE = "/opt/ml/input/data/code/code.tar.gz"
 CHECKPOINT_DIR = "/opt/ml/checkpoints"
 OUTPUT_DATA_DIR = "/opt/ml/output/data"
@@ -57,6 +58,7 @@ def job_s3_uris(config: Mapping[str, Any], job_name: str) -> dict[str, str]:
     ).strip("/")
     return {
         "code": f"{base}/jobs/{job_name}/code/code.tar.gz",
+        "inputs": f"{base}/jobs/{job_name}/inputs",
         "output": f"{base}/jobs/{job_name}/output",
         "checkpoints": f"{base}/jobs/{job_name}/checkpoints",
     }
@@ -114,6 +116,11 @@ ENTRYPOINT_SCRIPT = (
     f"set -euo pipefail; cd {IMAGE_ROOT}; rm -rf src/open_badger configs; "
     f'tar -xzf {CODE_ARCHIVE} -C {IMAGE_ROOT}; exec python3 -m open_badger train "$@"'
 )
+GROOT_ENTRYPOINT_SCRIPT = (
+    f"set -euo pipefail; cd {IMAGE_ROOT}; rm -rf src/open_badger configs; "
+    f'tar -xzf {CODE_ARCHIVE} -C {IMAGE_ROOT}; exec python3 -m open_badger.launch.groot_job "$@"'
+)
+GROOT_INPUT_FILES = {"subset": "subset.json", "labels": "advantage_labels.parquet"}
 MAX_CONTAINER_ARGUMENT_CHARS = 256
 MAX_ENVIRONMENT_VALUE_CHARS = 512
 
@@ -177,8 +184,15 @@ def build_training_job_request(
     job_name: str,
     extra_args: Sequence[str] = (),
     environment: Mapping[str, str] | None = None,
+    entrypoint: Sequence[str] | None = None,
+    arguments: Sequence[str] | None = None,
+    extra_channels: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """The ``CreateTrainingJob`` request. Unset required fields become ``<name>`` placeholders."""
+    """The ``CreateTrainingJob`` request. Unset required fields become ``<name>`` placeholders.
+
+    By default the job runs ``badger train``; ``entrypoint``, ``arguments`` and ``extra_channels`` replace that command
+    and add input channels (see ``build_groot_job_request``).
+    """
     uris = job_s3_uris(config, job_name)
     spot = config.get("spot", {}) or {}
     max_runtime = int(config.get("max_runtime_seconds", 43200))
@@ -207,12 +221,13 @@ def build_training_job_request(
         "AlgorithmSpecification": {
             "TrainingImage": config.get("image_uri") or "<image_uri>",
             "TrainingInputMode": "File",
-            "ContainerEntrypoint": ["bash", "-c", ENTRYPOINT_SCRIPT, "train"],
-            "ContainerArguments": build_train_args(config, job_name, extra_args),
+            "ContainerEntrypoint": list(entrypoint) if entrypoint else ["bash", "-c", ENTRYPOINT_SCRIPT, "train"],
+            "ContainerArguments": list(arguments) if arguments is not None else build_train_args(config, job_name, extra_args),
         },
         "InputDataConfig": [
             channel("dataset", _lookup(config, "s3.dataset_uri") or "<s3.dataset_uri>"),
             channel("code", uris["code"]),
+            *(channel(name, uri) for name, uri in (extra_channels or {}).items()),
         ],
         "OutputDataConfig": {"S3OutputPath": uris["output"]},
         "ResourceConfig": {
@@ -229,6 +244,42 @@ def build_training_job_request(
         request["EnableManagedSpotTraining"] = True
     validate_request_limits(request)
     return request
+
+
+def build_groot_args(config: Mapping[str, Any], extra_args: Sequence[str] = ()) -> list[str]:
+    """``groot_job`` arguments: the training config, W&B on or off, and any extra options."""
+    training = config.get("training", {}) or {}
+    args = ["--config", str(training.get("config", "configs/training/vla/groot.yaml"))]
+    if (config.get("wandb") or {}).get("enabled", False):
+        args.append("--wandb")
+    args += [str(arg) for arg in training.get("args", []) or []]
+    args += [str(arg) for arg in extra_args]
+    return args
+
+
+def groot_input_files(config: Mapping[str, Any], root: str | Path) -> dict[str, Path]:
+    """Local files of the ``inputs`` channel, by name in the channel: the episode subset and the advantage labels."""
+    training_config = Path(root) / str((config.get("training") or {}).get("config", "configs/training/vla/groot.yaml"))
+    data = yaml.safe_load(training_config.read_text(encoding="utf-8"))["data"]
+    return {GROOT_INPUT_FILES[key]: Path(root) / str(data[key]) for key in GROOT_INPUT_FILES}
+
+
+def build_groot_job_request(
+    config: Mapping[str, Any],
+    *,
+    job_name: str,
+    extra_args: Sequence[str] = (),
+    environment: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """The ``CreateTrainingJob`` request of the GR00T job: SL, RECAP and RECAP+ in parallel, one GPU each."""
+    return build_training_job_request(
+        config,
+        job_name=job_name,
+        environment=environment,
+        entrypoint=["bash", "-c", GROOT_ENTRYPOINT_SCRIPT, "groot"],
+        arguments=build_groot_args(config, extra_args),
+        extra_channels={"inputs": job_s3_uris(config, job_name)["inputs"]},
+    )
 
 
 def redact(request: Mapping[str, Any]) -> dict[str, Any]:

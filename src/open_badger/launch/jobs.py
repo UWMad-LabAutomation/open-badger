@@ -5,6 +5,7 @@ would do and makes no AWS calls unless ``--submit`` is passed.
 
   badger cloud stage-data --dataset-dir datasets/<name> --s3-uri s3://bucket/path
   badger cloud sagemaker --config configs/launch/sagemaker.yaml -- --max-updates 500
+  badger cloud groot -- --max-steps 20          # SL, RECAP and RECAP+ in parallel, one GPU each
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ from typing import Any
 
 from open_badger.launch.sagemaker import (
     build_environment,
+    build_groot_job_request,
     build_training_job_request,
+    groot_input_files,
     job_s3_uris,
     load_launch_config,
     make_job_name,
@@ -33,6 +36,7 @@ from open_badger.launch.sagemaker import (
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_LAUNCH_CONFIG = REPOSITORY_ROOT / "configs/launch/sagemaker.yaml"
+DEFAULT_GROOT_LAUNCH_CONFIG = REPOSITORY_ROOT / "configs/launch/groot.yaml"
 
 ClientFactory = Callable[..., Any]
 LOG_GROUP = "/aws/sagemaker/TrainingJobs"
@@ -106,16 +110,20 @@ def submit_sagemaker(
     environment = build_environment(
         config, job_name, host_environment=host_environment, git_sha=git_sha(REPOSITORY_ROOT)
     )
-    request = build_training_job_request(
-        config, job_name=job_name, extra_args=args.train_args, environment=environment
-    )
+    groot = args.command == "groot"
+    build_request = build_groot_job_request if groot else build_training_job_request
+    request = build_request(config, job_name=job_name, extra_args=args.train_args, environment=environment)
     missing = missing_fields(config)
+    inputs = groot_input_files(config, REPOSITORY_ROOT) if groot else {}
+    missing += [f"input file {path}" for path in inputs.values() if not path.is_file()]
     wandb_enabled = bool((config.get("wandb") or {}).get("enabled"))
     if wandb_enabled and "WANDB_API_KEY" not in environment:
         missing.append("WANDB_API_KEY (environment variable)")
 
     print(json.dumps(redact(request), indent=2))
     print(f"\nCode archive -> {job_s3_uris(config, job_name)['code']}")
+    for name, path in inputs.items():
+        print(f"Input {path} -> {job_s3_uris(config, job_name)['inputs']}/{name}")
     if missing:
         print(f"\nMissing required settings: {', '.join(missing)}", file=sys.stderr)
     if not args.submit:
@@ -129,6 +137,10 @@ def submit_sagemaker(
     with tempfile.TemporaryDirectory() as scratch:
         archive = package_code(REPOSITORY_ROOT, Path(scratch) / "code.tar.gz")
         client_factory("s3", region_name=region).upload_file(str(archive), bucket, key)
+    if inputs:
+        input_bucket, input_prefix = _split_s3_uri(job_s3_uris(config, job_name)["inputs"])
+        for name, path in inputs.items():
+            client_factory("s3", region_name=region).upload_file(str(path), input_bucket, f"{input_prefix}/{name}")
     client_factory("sagemaker", region_name=region).create_training_job(**request)
     print(f"\nSubmitted training job {job_name} in {region}.")
     print(f"  aws sagemaker describe-training-job --training-job-name {job_name} --region {region}")
@@ -236,25 +248,27 @@ def build_parser() -> argparse.ArgumentParser:
     stage.add_argument("--region")
     stage.add_argument("--submit", action="store_true", help="Actually upload (default: dry run).")
 
-    sagemaker = commands.add_parser("sagemaker", help="Submit a SageMaker training job.")
-    sagemaker.add_argument("--config", type=Path, default=DEFAULT_LAUNCH_CONFIG)
-    sagemaker.add_argument("--job-name", help="Defaults to a timestamped open-badger-... name.")
-    sagemaker.add_argument(
-        "--max-runtime-seconds",
-        type=int,
-        help="Override the config's runtime cap; SageMaker stops the job when it is reached. "
-        "Use a small value (for example 1800) for probes.",
-    )
-    sagemaker.add_argument("--submit", action="store_true", help="Actually launch (default: dry run).")
-    sagemaker.add_argument(
-        "--follow",
-        action="store_true",
-        help="After submitting, stream status changes and logs until the job finishes "
-        "(Ctrl-C detaches; the job keeps running).",
-    )
-    sagemaker.add_argument(
-        "train_args", nargs="*", help="Extra badger train arguments, after a literal --."
-    )
+    for name, summary, default_config, extra in (
+        ("sagemaker", "Submit a SageMaker training job.", DEFAULT_LAUNCH_CONFIG, "badger train"),
+        ("groot", "Submit the GR00T job: SL, RECAP and RECAP+ in parallel, one GPU each.", DEFAULT_GROOT_LAUNCH_CONFIG, "groot_job"),
+    ):
+        submit = commands.add_parser(name, help=summary)
+        submit.add_argument("--config", type=Path, default=default_config)
+        submit.add_argument("--job-name", help="Defaults to a timestamped open-badger-... name.")
+        submit.add_argument(
+            "--max-runtime-seconds",
+            type=int,
+            help="Override the config's runtime cap; SageMaker stops the job when it is reached. "
+            "Use a small value (for example 1800) for probes.",
+        )
+        submit.add_argument("--submit", action="store_true", help="Actually launch (default: dry run).")
+        submit.add_argument(
+            "--follow",
+            action="store_true",
+            help="After submitting, stream status changes and logs until the job finishes "
+            "(Ctrl-C detaches; the job keeps running).",
+        )
+        submit.add_argument("train_args", nargs="*", help=f"Extra {extra} arguments, after a literal --.")
 
     follow = commands.add_parser("follow", help="Stream status and logs of a running job.")
     follow.add_argument("job_name")
