@@ -390,31 +390,21 @@ CHTC job must set `OPEN_BADGER_LAUNCHER=chtc` and `OPEN_BADGER_RUN_ID`, and use
 
 ```text
 configs/
-├── models/vla/          MolmoAct2, Qwen3.5 and other VLA configs (act.yaml and diffusion_policies/ sit beside it)
+├── models/vla/          MolmoAct2 and Qwen3.5 VLA configs
 ├── models/critics/      V-JEPA 2.1 (with variants) and DINOv2 critic configs
 ├── data/                Dataset, sampling and DataLoader settings
 ├── training/            One YAML per job
 ├── sweeps/              Sequential experiment sweeps (scripts/run_sweep.py)
 ├── analysis/            Latent distance and token divergence configs (scripts/analyze_latent_distances.py, analyze_token_divergence.py)
 ├── launch/              Cloud launch settings
-└── collection/, distributed/   Data collection and (unused) distributed settings
 scripts/                 Train, dataset preparation, latent caching, critic evaluation, cloud jobs
 src/open_badger/
 ├── analysis/            Latent distance, token, robot-state and temporal divergence statistics and plots
 ├── data/                LeRobotDataset opening, return labels (returns.py), latent cache and anchor dataset (latents.py), source_filter provenance (provenance.py)
-├── inference/           Inference scaffolding
 ├── logging/             Logging scaffolding
 ├── models/              Registry, MolmoAct2 adapter, value critics, predictive and factorized V-JEPA critics
 └── training/            DataLoader composition, training loop, checkpointing, critic evaluation math
 tests/                   Data, model, training and evaluation contract tests (CPU)
-docs/                    critics.md (critic status and runbook), latent_analysis.md, collection.md
+docs/                    critics.md (critic status and runbook), latent_analysis.md
 tools/docker/            CUDA development container
 ```
-
-## Data collection
-
-The pinned `Msuri27/yam-abc-reproduce` fork provides single-arm leader/follower
-recording, a collection GUI, camera discovery, and LeRobot v3 conversion through
-`scripts/collect.py`. It uses a separate Python environment from training.
-See [collection setup and commands](docs/collection.md), including single-arm hardware recording
-and the current limits on drivetrain/spine capture.
