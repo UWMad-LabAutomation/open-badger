@@ -278,7 +278,7 @@ def build_groot_job_request(
         environment=environment,
         entrypoint=["bash", "-c", GROOT_ENTRYPOINT_SCRIPT, "groot"],
         arguments=build_groot_args(config, extra_args),
-        extra_channels={"inputs": job_s3_uris(config, job_name)["inputs"]},
+        extra_channels={"inputs": job_s3_uris(config, job_name)["inputs"] + "/"},
     )
 
 

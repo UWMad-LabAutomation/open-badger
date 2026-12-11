@@ -48,8 +48,8 @@ objective:
 
 optimization:
   seed: 42
-  micro_batch_size: 8
-  grad_accumulation: 16         # effective batch 128, as in the official recipe
+  micro_batch_size: 16
+  grad_accumulation: 2          # effective batch 32 per GPU
   max_steps: 500
   learning_rate: 1.0e-5         # official fine-tuning uses 3e-5 on 60k steps; ours has ~100x fewer samples
   weight_decay: 1.0e-5

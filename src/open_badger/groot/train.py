@@ -33,6 +33,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", type=Path, default=None, help="Default: <output_root>/<mode>.")
     parser.add_argument("--max-steps", type=int, default=None, help="Override optimization.max_steps (smoke runs).")
     parser.add_argument("--resume", action="store_true", help="Resume from the latest checkpoint in the output directory.")
+    parser.add_argument("--micro-batch-size", type=int, default=None, help="Override optimization.micro_batch_size (memory only).")
+    parser.add_argument("--grad-accumulation", type=int, default=None, help="Override optimization.grad_accumulation.")
     parser.add_argument("--wandb", action="store_true", help="Log to Weights & Biases.")
     parser.add_argument("--wandb-run-name", default=None)
     parser.add_argument("--audit-only", action="store_true", help="Load the model, print the trainable/frozen parameter counts and exit.")
@@ -95,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
     """Build the data and model, log the resolved configuration, and train (or only audit the parameters)."""
     args = build_parser().parse_args(argv)
     config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    if args.micro_batch_size is not None:
+        config["optimization"]["micro_batch_size"] = args.micro_batch_size
+    if args.grad_accumulation is not None:
+        config["optimization"]["grad_accumulation"] = args.grad_accumulation
     output_dir = args.output_dir or Path(config["output_root"]) / args.mode
     output_dir.mkdir(parents=True, exist_ok=True)
     objective = ObjectiveConfig(args.mode, float(config["objective"]["alpha"]))

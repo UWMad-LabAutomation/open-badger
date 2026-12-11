@@ -32,6 +32,10 @@ RUN pip install --upgrade pip setuptools wheel \
 # Compiles against the CUDA toolkit of the base image; takes a while.
 RUN pip install --no-build-isolation flash-attn==2.7.1.post4
 
+# pyarrow 18 and later need NumPy 2 but the fork pins numpy 1.26.4. Without a working pyarrow pandas falls back to fastparquet,
+# which cannot read the dotted column names (observation.state, ...) of the datasets.
+RUN pip install pyarrow==17.0.0
+
 WORKDIR /workspace/open-badger
 COPY pyproject.toml README.md ./
 COPY src/ ./src/

@@ -6,6 +6,9 @@ for SL, RECAP and RECAP+ as three processes, each pinned to its own GPU. The run
 its own output directory under the checkpoint directory (synced to S3), W&B run and CUDA device.
 
 A failed run does not stop the others; the job exits non-zero once all three have ended if any of them failed.
+
+With ``--sequential`` the experiments instead run one after another on a single GPU, in the order given. A run that dies
+with CUDA out of memory is retried once with half the micro-batch and twice the accumulation (same effective batch).
 """
 
 from __future__ import annotations
@@ -66,6 +69,7 @@ def build_commands(
     wandb: bool = False,
     max_steps: int | None = None,
     audit_only: bool = False,
+    batch: tuple[int, int] | None = None,
 ) -> list[dict[str, Any]]:
     """One ``badger groot train`` command per mode: its arguments and the environment that pins it to a GPU and a W&B run."""
     commands = []
@@ -81,6 +85,8 @@ def build_commands(
             argv += ["--max-steps", str(max_steps)]
         if audit_only:
             argv += ["--audit-only"]
+        if batch is not None:
+            argv += ["--micro-batch-size", str(batch[0]), "--grad-accumulation", str(batch[1])]
         if any(output_dir.glob("checkpoint-*")):
             argv += ["--resume"]
         env = {
@@ -111,8 +117,12 @@ def run_all(
     ended: dict[str, float] = {}
     threads = []
 
+    out_of_memory: set[str] = set()
+
     def pump(mode: str, pipe: Any) -> None:
         for line in pipe:
+            if "out of memory" in line.lower():
+                out_of_memory.add(mode)
             with lock:
                 stream.write(f"[{mode}] {line if line.endswith(chr(10)) else line + chr(10)}")
                 stream.flush()
@@ -149,9 +159,39 @@ def run_all(
         thread.join()
     return {
         mode: {"gpu": next(c["gpu"] for c in commands if c["mode"] == mode), "returncode": int(process.poll()),
-               "seconds": round(ended.get(mode, time.monotonic()) - started[mode], 1)}
+               "seconds": round(ended.get(mode, time.monotonic()) - started[mode], 1), "oom": mode in out_of_memory}
         for mode, process in processes.items()
     }
+
+
+def run_sequential(
+    modes: Sequence[str],
+    gpu: int,
+    config_path: Path,
+    job_name: str,
+    checkpoint_root: Path,
+    *,
+    fallback: tuple[int, int] | None = None,
+    runner: Callable[..., dict[str, dict[str, Any]]] = run_all,
+    **options: Any,
+) -> dict[str, dict[str, Any]]:
+    """Run the modes one after another on one GPU; a run that hits CUDA out of memory is retried once with ``fallback`` (micro-batch, accumulation).
+
+    A failure does not stop the later modes. Each result carries the ``attempts`` made and the ``batch`` of the last one.
+    """
+    results: dict[str, dict[str, Any]] = {}
+    for mode in modes:
+        batch = None
+        for attempt in (1, 2):
+            command = build_commands([mode], [gpu], config_path, job_name, checkpoint_root, batch=batch, **options)
+            result = runner(command)[mode]
+            result.update(attempts=attempt, batch=batch)
+            if result["returncode"] == 0 or not result.get("oom") or fallback is None or attempt == 2:
+                break
+            print(f"{mode}: CUDA out of memory, retrying with micro-batch {fallback[0]} x accumulation {fallback[1]}", flush=True)
+            batch = fallback
+        results[mode] = result
+    return results
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -160,6 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, default=Path("configs/training/vla/groot.yaml"))
     parser.add_argument("--modes", nargs="+", choices=EXPERIMENTS, default=list(EXPERIMENTS))
     parser.add_argument("--gpus", type=int, nargs="+", default=None, help="GPU index of each mode (default 0, 1, 2).")
+    parser.add_argument("--sequential", action="store_true", help="Run the modes one after another on one GPU (--gpus gives it, default 0).")
     parser.add_argument("--wandb", action="store_true")
     parser.add_argument("--max-steps", type=int, default=None, help="Override optimization.max_steps (probe runs).")
     parser.add_argument("--audit-only", action="store_true", help="Load the model and print the parameter counts only.")
@@ -174,9 +215,14 @@ def main(argv: list[str] | None = None) -> int:
     """Prepare the shared inputs, run the experiments in parallel and write ``groot_job.json``."""
     args = build_parser().parse_args(argv)
     config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
-    gpus = args.gpus if args.gpus is not None else list(range(len(args.modes)))
-    if len(gpus) != len(args.modes) or len(set(gpus)) != len(gpus):
-        raise SystemExit(f"Need one distinct GPU per mode: modes {args.modes}, gpus {gpus}.")
+    if args.sequential:
+        gpus = args.gpus if args.gpus is not None else [0]
+        if len(gpus) != 1:
+            raise SystemExit(f"--sequential uses one GPU, got {gpus}.")
+    else:
+        gpus = args.gpus if args.gpus is not None else list(range(len(args.modes)))
+        if len(gpus) != len(args.modes) or len(set(gpus)) != len(gpus):
+            raise SystemExit(f"Need one distinct GPU per mode: modes {args.modes}, gpus {gpus}.")
     available = gpu_count()
     if available <= max(gpus):
         raise SystemExit(f"GPU {max(gpus)} requested but the instance has {available}.")
@@ -192,15 +238,22 @@ def main(argv: list[str] | None = None) -> int:
     RESOLVED_CONFIG.parent.mkdir(parents=True, exist_ok=True)
     RESOLVED_CONFIG.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
 
-    commands = build_commands(
-        args.modes, gpus, RESOLVED_CONFIG, job_name, args.checkpoint_dir, wandb=args.wandb, max_steps=args.max_steps, audit_only=args.audit_only,
-    )
-    for command in commands:
-        print(f"{command['mode']}: GPU {command['gpu']} -> {command['output_dir']}", flush=True)
-
+    options = {"wandb": args.wandb, "max_steps": args.max_steps, "audit_only": args.audit_only}
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    results = run_all(commands, stop=stop)
+    if args.sequential:
+        batch = resolved["optimization"]
+        fallback = (batch["micro_batch_size"] // 2, batch["grad_accumulation"] * 2) if batch["micro_batch_size"] > 1 else None
+        print(f"sequential on GPU {gpus[0]}: {' -> '.join(args.modes)}; out-of-memory fallback {fallback}", flush=True)
+        results = run_sequential(
+            args.modes, gpus[0], RESOLVED_CONFIG, job_name, args.checkpoint_dir, fallback=fallback,
+            runner=lambda commands: run_all(commands, stop=stop), **options,
+        )
+    else:
+        commands = build_commands(args.modes, gpus, RESOLVED_CONFIG, job_name, args.checkpoint_dir, **options)
+        for command in commands:
+            print(f"{command['mode']}: GPU {command['gpu']} -> {command['output_dir']}", flush=True)
+        results = run_all(commands, stop=stop)
 
     args.summary_dir.mkdir(parents=True, exist_ok=True)
     summary = {"job": job_name, "checkpoint": str(checkpoint), "runs": results}

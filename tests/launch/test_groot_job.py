@@ -149,7 +149,7 @@ def test_groot_request_runs_the_parallel_job_on_the_big_instance():
     assert "EnableManagedSpotTraining" not in request
     channels = {c["ChannelName"]: c["DataSource"]["S3DataSource"]["S3Uri"] for c in request["InputDataConfig"]}
     assert channels["dataset"] == "s3://b/ob/groot/datasets"
-    assert channels["inputs"] == job_s3_uris(launch_config(), JOB)["inputs"]
+    assert channels["inputs"] == job_s3_uris(launch_config(), JOB)["inputs"] + "/"
     assert set(channels) == {"dataset", "code", "inputs"}
 
 
@@ -161,3 +161,56 @@ def test_input_files_come_from_the_training_config(tmp_path):
         "subset.json": tmp_path / "outputs/groot/subset.json",
         "advantage_labels.parquet": tmp_path / "outputs/advantage_labels/advantage_labels.parquet",
     }
+
+
+def test_batch_override_is_passed_to_the_run(tmp_path):
+    plain, small = (
+        groot_job.build_commands(["recap"], [0], tmp_path / "c.yaml", JOB, tmp_path, batch=batch)[0]["argv"] for batch in (None, (8, 4))
+    )
+
+    assert "--micro-batch-size" not in plain
+    assert small[small.index("--micro-batch-size") + 1] == "8" and small[small.index("--grad-accumulation") + 1] == "4"
+
+
+def test_run_all_reports_out_of_memory():
+    processes = {"recap": FakeProcess("RuntimeError: CUDA out of memory. Tried to allocate\n", 1)}
+
+    results = groot_job.run_all(fake_commands(processes), popen=lambda argv, **_: processes[argv[1]], stream=io.StringIO(), poll_seconds=0)
+
+    assert results["recap"]["oom"] is True and results["recap"]["returncode"] == 1
+
+
+def sequential_runner(outcomes, calls):
+    def runner(commands):
+        mode = commands[0]["mode"]
+        calls.append((mode, commands[0]["argv"]))
+        returncode, oom = outcomes[mode].pop(0)
+        return {mode: {"gpu": 0, "returncode": returncode, "seconds": 1.0, "oom": oom}}
+
+    return runner
+
+
+def test_sequential_runs_in_order_and_retries_only_out_of_memory(tmp_path):
+    calls = []
+    outcomes = {"sl": [(0, False)], "recap": [(1, True), (0, False)], "recap_plus": [(1, False)]}
+
+    results = groot_job.run_sequential(
+        ["sl", "recap", "recap_plus"], 0, tmp_path / "c.yaml", JOB, tmp_path, fallback=(8, 4), runner=sequential_runner(outcomes, calls)
+    )
+
+    assert [mode for mode, _ in calls] == ["sl", "recap", "recap", "recap_plus"]
+    assert "--micro-batch-size" not in calls[1][1] and "--micro-batch-size" in calls[2][1]
+    assert results["recap"]["returncode"] == 0 and results["recap"]["attempts"] == 2 and results["recap"]["batch"] == (8, 4)
+    assert results["sl"]["attempts"] == 1
+    assert results["recap_plus"]["returncode"] == 1 and results["recap_plus"]["attempts"] == 1
+
+
+def test_sequential_stops_retrying_after_one_fallback(tmp_path):
+    calls = []
+    outcomes = {"recap": [(1, True), (1, True)]}
+
+    results = groot_job.run_sequential(
+        ["recap"], 0, tmp_path / "c.yaml", JOB, tmp_path, fallback=(8, 4), runner=sequential_runner(outcomes, calls)
+    )
+
+    assert len(calls) == 2 and results["recap"]["returncode"] == 1 and results["recap"]["attempts"] == 2

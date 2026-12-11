@@ -1,0 +1,31 @@
+# SageMaker job of the GR00T experiments on ONE GPU (badger cloud groot --config configs/launch/groot_1gpu.yaml): SL, RECAP and
+# RECAP+ run back to back on a single L40S, in that order. Single-GPU instances are much easier to get than ml.g6e.12xlarge.
+# A run that hits CUDA out of memory is retried once at half the micro-batch and twice the accumulation (same effective batch).
+# Inputs and layout are the same as configs/launch/groot.yaml.
+
+region: us-east-1
+role_arn: arn:aws:iam::817210751739:role/OpenBadgerSageMakerRole
+image_uri: 817210751739.dkr.ecr.us-east-1.amazonaws.com/open-badger:groot
+
+# One L40S (48 GB). ml.g6e.2xlarge has 8 vCPUs; use ml.g6e.4xlarge (16 vCPUs) if the video loading turns out to be the bottleneck.
+instance_type: ml.g6e.2xlarge
+instance_count: 1
+volume_size_gb: 300
+max_runtime_seconds: 14400
+
+spot:
+  enabled: false
+
+s3:
+  bucket: matt-open-badger-817210751739
+  prefix: open-badger
+  dataset_uri: s3://matt-open-badger-817210751739/open-badger/groot/datasets/
+
+training:
+  config: configs/training/vla/groot.yaml
+  args: [--sequential, --modes, sl, recap, recap_plus]
+
+wandb:
+  enabled: true
+
+environment: {}

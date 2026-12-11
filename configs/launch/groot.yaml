@@ -23,7 +23,7 @@ spot:
 s3:
   bucket: matt-open-badger-817210751739
   prefix: open-badger
-  dataset_uri: s3://matt-open-badger-817210751739/open-badger/groot/datasets
+  dataset_uri: s3://matt-open-badger-817210751739/open-badger/groot/datasets/
 
 training:
   config: configs/training/vla/groot.yaml
