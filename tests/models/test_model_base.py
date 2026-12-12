@@ -2,7 +2,7 @@
 import pytest
 import torch
 
-from open_badger.models import Model, ModelRegistry, MolmoAct2, RECAPCritic
+from open_badger.models import Model, ModelRegistry
 
 
 class DummyModel(Model):
@@ -97,27 +97,6 @@ def test_model_default_optimizer_groups_contain_trainable_parameters():
     assert groups == [{"params": [model.linear.weight]}]
 
 
-def test_model_action_prediction_hook_is_optional_for_non_vla_models():
-    model = RegisteredDummyModel({"device": "cpu", "dtype": "float32"})
-
-    with pytest.raises(NotImplementedError, match="does not implement VLA"):
-        model.predict_action_chunk_from_batch(torch.randn(1, 2))
-
-
-def test_molmoact2_action_prediction_returns_batched_action_chunks():
-    model = MolmoAct2.__new__(MolmoAct2)
-    torch.nn.Module.__init__(model)
-    model.action_dim = 2
-    model.preprocess_observation_batch = lambda batch: batch
-    model.forward = lambda inputs, **kwargs: torch.ones(1, 10, 2)
-
-    actions = model.predict_action_chunk_from_batch(
-        {"observation.state": torch.zeros(1, 2)}
-    )
-
-    assert actions.shape == (1, 10, 2)
-
-
 def test_model_requires_preprocess_and_loss_hooks():
     class IncompleteModel(Model):
         def build_network(self) -> None:
@@ -128,7 +107,3 @@ def test_model_requires_preprocess_and_loss_hooks():
 
     with pytest.raises(TypeError):
         IncompleteModel({"device": "cpu", "dtype": "float32"})
-
-
-def test_recap_critic_is_registered():
-    assert ModelRegistry.get("recap_critic") is RECAPCritic

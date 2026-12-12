@@ -4,7 +4,6 @@ SageMaker is implemented; CHTC is not. Every command is a dry run that prints wh
 would do and makes no AWS calls unless ``--submit`` is passed.
 
   badger cloud stage-data --dataset-dir datasets/<name> --s3-uri s3://bucket/path
-  badger cloud sagemaker --config configs/launch/sagemaker.yaml -- --max-updates 500
   badger cloud groot -- --max-steps 20          # SL, RECAP and RECAP+ in parallel, one GPU each
   badger cloud sim --config configs/launch/sim_gate.yaml   # simulation replay gate, then configs/launch/sim.yaml
 """
@@ -26,7 +25,6 @@ from open_badger.launch.sagemaker import (
     build_environment,
     build_groot_job_request,
     build_sim_job_request,
-    build_training_job_request,
     groot_input_files,
     job_s3_uris,
     load_launch_config,
@@ -106,7 +104,7 @@ def submit_sagemaker(
     client_factory: ClientFactory,
     host_environment: dict[str, str],
 ) -> tuple[int, str | None]:
-    """Build (and with ``--submit``, launch) the job: ``(exit code, job name if submitted)``."""
+    """Build (and with ``--submit``, launch) the ``groot`` or ``sim`` job: ``(exit code, job name if submitted)``."""
     config = load_launch_config(args.config)
     if args.max_runtime_seconds is not None:
         config["max_runtime_seconds"] = args.max_runtime_seconds
@@ -117,12 +115,9 @@ def submit_sagemaker(
     if args.command == "sim":
         request = build_sim_job_request(config, job_name=job_name, root=REPOSITORY_ROOT, extra_args=args.train_args, environment=environment)
         inputs = sim_input_files(config, REPOSITORY_ROOT)
-    elif args.command == "groot":
+    else:
         request = build_groot_job_request(config, job_name=job_name, extra_args=args.train_args, environment=environment)
         inputs = groot_input_files(config, REPOSITORY_ROOT)
-    else:
-        request = build_training_job_request(config, job_name=job_name, extra_args=args.train_args, environment=environment)
-        inputs = {}
     missing = missing_fields(config)
     missing += [f"input file {path}" for path in inputs.values() if not path.is_file()]
     wandb_enabled = bool((config.get("wandb") or {}).get("enabled"))
@@ -247,7 +242,7 @@ def follow_job(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Parser of the ``stage-data``, ``sagemaker`` and ``follow`` commands."""
+    """Parser of the ``stage-data``, ``groot``, ``sim`` and ``follow`` commands."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -258,7 +253,6 @@ def build_parser() -> argparse.ArgumentParser:
     stage.add_argument("--submit", action="store_true", help="Actually upload (default: dry run).")
 
     for name, summary, default_config, extra in (
-        ("sagemaker", "Submit a SageMaker training job.", DEFAULT_LAUNCH_CONFIG, "badger train"),
         ("groot", "Submit the GR00T job: SL, RECAP and RECAP+ in parallel, one GPU each.", DEFAULT_GROOT_LAUNCH_CONFIG, "groot_job"),
         ("sim", "Submit the simulation replay gate or policy evaluation.", DEFAULT_SIM_LAUNCH_CONFIG, "sim_job"),
     ):

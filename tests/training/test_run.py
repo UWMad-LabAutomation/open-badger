@@ -1,61 +1,13 @@
 from pathlib import Path
 
 import pytest
-import torch
 
 from open_badger.config import load_training_config
 from open_badger.training.datasets import apply_gradient_checkpointing_override
 from open_badger.training.run import (
     build_parser,
     file_validation_metrics,
-    run_vla_inference_smoke_test,
-    run_vla_smoke_test,
 )
-
-
-class ToyVLA(torch.nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.weight = torch.nn.Parameter(torch.tensor(1.0))
-
-    def training_step(self, batch):
-        return {
-            "loss": self.weight * batch["loss"],
-            "metrics": {"metric": 2.0},
-        }
-
-    def predict_action_chunk_from_batch(self, batch):
-        return batch["actions"]
-
-
-def test_vla_smoke_test_uses_generic_training_step(capsys):
-    model = ToyVLA()
-
-    run_vla_smoke_test(model, [{"loss": torch.tensor(1.0)}])
-
-    assert "VLA forward/loss smoke test passed" in capsys.readouterr().out
-
-
-def test_vla_inference_smoke_test_accepts_action_chunks(capsys):
-    model = ToyVLA()
-    actions = torch.zeros(1, 10, 6)
-
-    run_vla_inference_smoke_test(model, [{"actions": actions}])
-
-    assert "VLA inference smoke test passed" in capsys.readouterr().out
-
-
-def test_vla_inference_smoke_test_requires_model_prediction_hook():
-    with pytest.raises(TypeError, match="implement predict_action_chunk_from_batch"):
-        run_vla_inference_smoke_test(torch.nn.Linear(1, 1), [{"input": torch.ones(1)}])
-
-
-def test_vla_inference_smoke_test_rejects_non_finite_action_values():
-    model = ToyVLA()
-    actions = torch.full((1, 1, 1), float("nan"))
-
-    with pytest.raises(FloatingPointError, match="VLA produced non-finite"):
-        run_vla_inference_smoke_test(model, [{"actions": actions}])
 
 
 def test_validation_metrics_are_filed_so_the_headline_losses_stand_alone():
@@ -76,20 +28,20 @@ def test_validation_metrics_are_filed_so_the_headline_losses_stand_alone():
 
 def test_gradient_checkpointing_cli_override_targets_selected_strategy():
     model_config, _ = load_training_config(
-        Path(__file__).resolve().parents[2] / "configs/training/vla/molmoact2.yaml",
-        strategy="lora",
+        Path(__file__).resolve().parents[2] / "configs/experiments/critic/resnet18_state_value.yaml",
+        strategy="head_only",
     )
 
     apply_gradient_checkpointing_override(model_config, True)
 
-    assert model_config["finetuning"]["strategies"]["lora"]["gradient_checkpointing"] is True
-    assert model_config["finetuning"]["strategies"]["full_finetune"]["gradient_checkpointing"] is True
+    assert model_config["finetuning"]["strategies"]["head_only"]["gradient_checkpointing"] is True
+    assert "gradient_checkpointing" not in model_config["finetuning"]["strategies"]["full_finetune"]
 
 def test_gradient_checkpointing_cli_flag_supports_on_and_off():
     parser = build_parser()
 
-    assert parser.parse_args(["--gradient-checkpointing"]).gradient_checkpointing is True
-    assert parser.parse_args(["--no-gradient-checkpointing"]).gradient_checkpointing is False
+    assert parser.parse_args(["--config", "job.yaml", "--gradient-checkpointing"]).gradient_checkpointing is True
+    assert parser.parse_args(["--config", "job.yaml", "--no-gradient-checkpointing"]).gradient_checkpointing is False
 
 def test_max_updates_resolution_prefers_steps_then_epochs_then_config():
     from types import SimpleNamespace

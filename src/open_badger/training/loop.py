@@ -21,7 +21,7 @@ from torch.utils.data import (
 )
 
 from open_badger.data.schema import DatasetMetadata
-from open_badger.logging import MetricLogger
+from open_badger.experiment_logging import MetricLogger
 from open_badger.models import Model, ModelRegistry
 
 
@@ -46,7 +46,6 @@ def build_model(
     config: Mapping[str, Any],
     *,
     dataset_metadata: DatasetMetadata | None = None,
-    native_metadata: Any | None = None,
 ) -> Model:
     """Construct a registered model, inferring feature dimensions when possible."""
     model_config = dict(config)
@@ -64,10 +63,7 @@ def build_model(
         data_config["features"] = feature_config
         model_config["data"] = data_config
 
-    model = ModelRegistry.build_from_config(model_config)
-    if dataset_metadata is not None:
-        model.configure_dataset(dataset_metadata, native_metadata=native_metadata)
-    return model
+    return ModelRegistry.build_from_config(model_config)
 
 
 def build_optimizer(model: nn.Module, model_config: Mapping[str, Any]) -> Optimizer:

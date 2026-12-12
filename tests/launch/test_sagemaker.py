@@ -7,8 +7,10 @@ import yaml
 
 from open_badger.launch import jobs as cloud_jobs
 from open_badger.launch.sagemaker import (
-    ENTRYPOINT_SCRIPT,
+    GROOT_ENTRYPOINT_SCRIPT,
+    SIM_ENTRYPOINT_SCRIPT,
     build_environment,
+    build_sim_args,
     build_training_job_request,
     make_job_name,
     missing_fields,
@@ -17,6 +19,14 @@ from open_badger.launch.sagemaker import (
 )
 
 JOB = "open-badger-20261205-120000"
+
+ENTRYPOINT = ["bash", "-c", SIM_ENTRYPOINT_SCRIPT, "sim"]
+
+
+def make_request(config=None, arguments=("--mode", "gate"), **kwargs):
+    return build_training_job_request(
+        config or make_config(), job_name=JOB, entrypoint=ENTRYPOINT, arguments=list(arguments), **kwargs
+    )
 
 
 def make_config(**overrides):
@@ -29,7 +39,7 @@ def make_config(**overrides):
         "max_runtime_seconds": 3600,
         "spot": {"enabled": True, "max_wait_seconds": 7200},
         "s3": {"bucket": "my-bucket", "prefix": "ob", "dataset_uri": "s3://my-bucket/datasets/d"},
-        "training": {"config": "configs/training/critics/recap/qwen3.5-2b.yaml", "args": ["--max-updates", "5"]},
+        "sim": {"config": "configs/evaluation/sim.yaml", "mode": "gate"},
         "wandb": {"enabled": True, "project": "proj", "group": "grp"},
     }
     config.update(overrides)
@@ -44,9 +54,7 @@ def test_job_name_is_sagemaker_valid():
 
 
 def test_request_maps_the_job_onto_sagemaker_paths():
-    request = build_training_job_request(
-        make_config(), job_name=JOB, extra_args=["--batch-size", "8"], environment={"A": "b"}
-    )
+    request = make_request(environment={"A": "b"})
 
     assert request["TrainingJobName"] == JOB
     assert request["ResourceConfig"] == {
@@ -63,53 +71,33 @@ def test_request_maps_the_job_onto_sagemaker_paths():
         "dataset": "s3://my-bucket/datasets/d",
         "code": f"s3://my-bucket/ob/jobs/{JOB}/code/code.tar.gz",
     }
-    assert request["AlgorithmSpecification"]["ContainerEntrypoint"] == [
-        "bash", "-c", ENTRYPOINT_SCRIPT, "train",
-    ]
+    assert request["AlgorithmSpecification"]["ContainerEntrypoint"] == ENTRYPOINT
     assert request["Environment"] == {"A": "b"}
 
 
-def test_entrypoint_unpacks_code_then_trains_with_cloud_paths_and_wandb_identity():
-    request = build_training_job_request(make_config(), job_name=JOB, extra_args=["--batch-size", "8"])
-    spec = request["AlgorithmSpecification"]
-
-    script, args = spec["ContainerEntrypoint"][2], spec["ContainerArguments"]
-
-    assert script.startswith("set -euo pipefail")
-    assert "tar -xzf /opt/ml/input/data/code/code.tar.gz -C /workspace/open-badger" in script
-    assert script.endswith('exec python3 -m open_badger train "$@"')
-    # Every training argument is its own element, in order, with no shell quoting involved.
-    assert args[:2] == ["--config", "configs/training/critics/recap/qwen3.5-2b.yaml"]
-    assert ["--data-root", "/opt/ml/input/data/dataset"] == args[args.index("--data-root"):][:2]
-    assert ["--checkpoint-dir", "/opt/ml/checkpoints"] == args[args.index("--checkpoint-dir"):][:2]
-    assert ["--resume-from", "auto"] == args[args.index("--resume-from"):][:2]
-    assert ["--wandb-run-id", JOB] == args[args.index("--wandb-run-id"):][:2]
-    assert args[-4:] == ["--max-updates", "5", "--batch-size", "8"]
+def test_entrypoints_unpack_the_code_then_run_their_job_module():
+    for script, module in ((GROOT_ENTRYPOINT_SCRIPT, "groot_job"), (SIM_ENTRYPOINT_SCRIPT, "sim_job")):
+        assert script.startswith("set -euo pipefail")
+        assert "tar -xzf /opt/ml/input/data/code/code.tar.gz -C /workspace/open-badger" in script
+        assert script.endswith(f'exec python3 -m open_badger.launch.{module} "$@"')
 
 
 def test_every_container_argument_fits_sagemakers_length_limits():
-    request = build_training_job_request(make_config(), job_name=JOB, extra_args=["--batch-size", "8"])
-    spec = request["AlgorithmSpecification"]
+    spec = make_request()["AlgorithmSpecification"]
 
     assert all(len(item) <= 256 for item in [*spec["ContainerEntrypoint"], *spec["ContainerArguments"]])
-    assert len(ENTRYPOINT_SCRIPT) <= 256
+    assert len(GROOT_ENTRYPOINT_SCRIPT) <= 256
     with pytest.raises(ValueError, match="256 characters"):
-        build_training_job_request(make_config(), job_name=JOB, extra_args=["x" * 300])
+        make_request(arguments=["x" * 300])
     with pytest.raises(ValueError, match="512 characters"):
-        build_training_job_request(make_config(), job_name=JOB, environment={"BIG": "y" * 600})
+        make_request(environment={"BIG": "y" * 600})
 
 
 def test_on_demand_jobs_have_no_spot_settings():
-    request = build_training_job_request(make_config(spot={"enabled": False}), job_name=JOB)
+    request = make_request(make_config(spot={"enabled": False}))
 
     assert "EnableManagedSpotTraining" not in request
     assert request["StoppingCondition"] == {"MaxRuntimeInSeconds": 3600}
-
-
-def test_wandb_args_are_omitted_when_disabled():
-    request = build_training_job_request(make_config(wandb={"enabled": False}), job_name=JOB)
-
-    assert "--wandb" not in request["AlgorithmSpecification"]["ContainerArguments"]
 
 
 def test_environment_identifies_the_run_and_copies_secrets_from_the_host():
@@ -131,9 +119,7 @@ def test_environment_identifies_the_run_and_copies_secrets_from_the_host():
 
 
 def test_redact_hides_secrets_without_mutating_the_request():
-    request = build_training_job_request(
-        make_config(), job_name=JOB, environment={"WANDB_API_KEY": "secret", "HF_TOKEN": "t", "X": "y"}
-    )
+    request = make_request(environment={"WANDB_API_KEY": "secret", "HF_TOKEN": "t", "X": "y"})
 
     shown = redact(request)
 
@@ -145,7 +131,7 @@ def test_missing_fields_and_placeholders():
     config = make_config(role_arn=None, s3={"bucket": "b", "dataset_uri": None})
 
     assert missing_fields(config) == ["role_arn", "s3.dataset_uri"]
-    request = build_training_job_request(config, job_name=JOB)
+    request = make_request(config)
     assert request["RoleArn"] == "<role_arn>"
     assert request["InputDataConfig"][0]["DataSource"]["S3DataSource"]["S3Uri"] == "<s3.dataset_uri>"
 
@@ -189,17 +175,19 @@ class FakeAws:
 def launch_env(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     make_repo(repo)
+    (repo / "configs/evaluation").mkdir(parents=True)
+    (repo / "configs/evaluation/sim.yaml").write_text(yaml.safe_dump({"policies": {}}))
     monkeypatch.setattr(cloud_jobs, "REPOSITORY_ROOT", repo)
     config_path = tmp_path / "launch.yaml"
     config_path.write_text(yaml.safe_dump(make_config()))
     return config_path
 
 
-def test_sagemaker_dry_run_prints_a_redacted_request_and_makes_no_aws_calls(launch_env, capsys):
+def test_cloud_dry_run_prints_a_redacted_request_and_makes_no_aws_calls(launch_env, capsys):
     aws = FakeAws()
 
     code = cloud_jobs.main(
-        ["sagemaker", "--config", str(launch_env), "--job-name", JOB, "--", "--max-updates", "9"],
+        ["sim", "--config", str(launch_env), "--job-name", JOB, "--", "--limit", "9"],
         client_factory=aws, host_environment={"WANDB_API_KEY": "topsecret"},
     )
 
@@ -208,15 +196,15 @@ def test_sagemaker_dry_run_prints_a_redacted_request_and_makes_no_aws_calls(laun
     assert "topsecret" not in out and "<redacted>" in out
     assert json.loads(out[: out.index("\n\nCode archive")])["TrainingJobName"] == JOB
     printed = json.loads(out[: out.index("\n\nCode archive")])
-    assert printed["AlgorithmSpecification"]["ContainerArguments"][-2:] == ["--max-updates", "9"]
+    assert printed["AlgorithmSpecification"]["ContainerArguments"][-2:] == ["--limit", "9"]
     assert "Dry run" in out
 
 
-def test_sagemaker_submit_uploads_code_then_creates_the_job(launch_env):
+def test_cloud_submit_uploads_code_then_creates_the_job(launch_env):
     aws = FakeAws()
 
     code = cloud_jobs.main(
-        ["sagemaker", "--config", str(launch_env), "--job-name", JOB, "--submit"],
+        ["sim", "--config", str(launch_env), "--job-name", JOB, "--submit"],
         client_factory=aws, host_environment={"WANDB_API_KEY": "k"},
     )
 
@@ -228,15 +216,15 @@ def test_sagemaker_submit_uploads_code_then_creates_the_job(launch_env):
     assert aws.jobs[0]["Environment"]["WANDB_API_KEY"] == "k"
 
 
-def test_sagemaker_submit_refuses_missing_settings_or_wandb_key(launch_env, tmp_path, capsys):
+def test_cloud_submit_refuses_missing_settings_or_wandb_key(launch_env, tmp_path, capsys):
     aws = FakeAws()
     no_key = cloud_jobs.main(
-        ["sagemaker", "--config", str(launch_env), "--submit"], client_factory=aws, host_environment={}
+        ["sim", "--config", str(launch_env), "--submit"], client_factory=aws, host_environment={}
     )
     incomplete = tmp_path / "incomplete.yaml"
     incomplete.write_text(yaml.safe_dump(make_config(role_arn=None)))
     no_role = cloud_jobs.main(
-        ["sagemaker", "--config", str(incomplete), "--submit"],
+        ["sim", "--config", str(incomplete), "--submit"],
         client_factory=aws, host_environment={"WANDB_API_KEY": "k"},
     )
 
@@ -259,33 +247,30 @@ def test_stage_data_is_a_dry_run_unless_submitted(tmp_path, capsys):
     assert sorted(aws.uploads) == [("b", "p/ds/data.parquet"), ("b", "p/ds/meta/info.json")]
 
 
-def test_generated_train_command_is_accepted_by_train_py_and_is_valid_bash():
+def test_generated_job_command_is_accepted_by_the_job_parser_and_is_valid_bash(tmp_path):
     import subprocess
 
-    from open_badger.launch.sagemaker import build_train_args
-    from open_badger.training.run import build_parser
+    from open_badger.launch import sim_job
 
-    args = build_train_args(make_config(), JOB, ["--batch-size", "8"])
+    root = tmp_path
+    (root / "configs/evaluation").mkdir(parents=True)
+    (root / "configs/evaluation/sim.yaml").write_text(yaml.safe_dump({"policies": {}}))
+    args = build_sim_args(make_config(), root, ["--limit", "3"])
 
-    parsed = build_parser().parse_args(args)
-    assert parsed.resume_from == "auto" and parsed.wandb is True and parsed.wandb_run_id == JOB
-    assert str(parsed.data_root) == "/opt/ml/input/data/dataset" and parsed.batch_size == 8
-    spec = build_training_job_request(
-        make_config(), job_name=JOB, extra_args=["--batch-size", "8"]
-    )["AlgorithmSpecification"]
-    assert spec["ContainerArguments"] == args
-    assert subprocess.run(["bash", "-n"], input=ENTRYPOINT_SCRIPT, text=True).returncode == 0
-    # `bash -c SCRIPT train ARGS` forwards each element as its own word.
+    parsed = sim_job.build_parser().parse_args(args)
+    assert parsed.mode == "gate" and parsed.limit == 3
+    for script in (GROOT_ENTRYPOINT_SCRIPT, SIM_ENTRYPOINT_SCRIPT):
+        assert subprocess.run(["bash", "-n"], input=script, text=True).returncode == 0
+    # `bash -c SCRIPT name ARGS` forwards each element as its own word.
     echoed = subprocess.run(
-        ["bash", "-c", 'printf "<%s>" "$@"', "train", *spec["ContainerArguments"][:3]],
-        capture_output=True, text=True, check=True,
+        ["bash", "-c", 'printf "<%s>" "$@"', "sim", *args], capture_output=True, text=True, check=True,
     ).stdout
-    assert echoed == "".join(f"<{a}>" for a in args[:3])
+    assert echoed == "".join(f"<{a}>" for a in args)
 
 
 def test_max_runtime_flag_caps_the_job_and_the_spot_wait(launch_env, capsys):
     code = cloud_jobs.main(
-        ["sagemaker", "--config", str(launch_env), "--job-name", JOB, "--max-runtime-seconds", "900"],
+        ["sim", "--config", str(launch_env), "--job-name", JOB, "--max-runtime-seconds", "900"],
         client_factory=FakeAws(), host_environment={"WANDB_API_KEY": "k"},
     )
 
@@ -413,7 +398,7 @@ def test_submit_with_follow_attaches_to_the_new_job(launch_env, capsys):
     aws = Aws()
 
     code = cloud_jobs.main(
-        ["sagemaker", "--config", str(launch_env), "--job-name", JOB, "--submit", "--follow"],
+        ["sim", "--config", str(launch_env), "--job-name", JOB, "--submit", "--follow"],
         client_factory=aws, host_environment={"WANDB_API_KEY": "k"}, sleep=lambda _: None,
     )
 

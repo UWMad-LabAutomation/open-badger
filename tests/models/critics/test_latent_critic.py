@@ -1,4 +1,4 @@
-"""Latent critics: Q and V over cached V-JEPA latents, the factorized variant and divergence-weighted supervision."""
+"""Latent critics: Q and V over cached V-JEPA latents, and divergence-weighted supervision."""
 
 import json
 from pathlib import Path
@@ -8,14 +8,15 @@ import torch
 from latent_critic_fixtures import (
     make_batch,
     make_config,
-    make_critic,
 )
 
 from open_badger.config import load_training_config
-from open_badger.data.returns import ground_truth_return, reconstruct_return
-from open_badger.models import FactorizedLatentCritic, LatentCritic, ModelRegistry
+from open_badger.models import LatentCritic, ModelRegistry
 from open_badger.training.checkpointing import TrainingCheckpointManager
 from open_badger.training.loop import build_optimizer, evaluate, train
+
+
+REPO = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture
@@ -137,25 +138,13 @@ def test_optimizer_and_checkpoint_cover_every_parameter(critic):
 
 def test_shipped_configs_compose():
     model_config, data_config = load_training_config(
-        Path(__file__).resolve().parents[3] / "configs/training/critics/latent/q_critic.yaml"
+        Path(__file__).resolve().parents[3] / "configs/experiments/critic/jepa_state_value.yaml"
     )
     assert model_config["model"]["name"] == "latent_critic"
     assert data_config["sampling"]["observation_history_steps"] == 4
     assert data_config["sampling"]["observation_history_spacing_seconds"] == 0.2
     assert model_config["input"]["image_size"] == [256, 256]
     assert len(model_config["input"]["task_names"]) == 17
-    assert model_config["latent"]["loss_weight"] == 10.0
-
-
-def test_droid_job_overrides_the_shared_latent_variant():
-    model_config, _ = load_training_config(
-        Path(__file__).resolve().parents[3] / "configs/training/critics/latent/experiments/q_critic_droid.yaml"
-    )
-    assert model_config["model"]["name"] == "latent_critic"
-    assert model_config["input"]["image_size"] == [384, 384]
-    assert model_config["input"]["task_names"] == ["put everything into the box"]
-    assert model_config["training"]["validation"]["every_steps"] == 250
-    assert model_config["finetuning"]["scheduler"]["warmup_steps"] == 70
     assert model_config["latent"]["loss_weight"] == 10.0
 
 
@@ -175,37 +164,14 @@ def test_support_normalized_return_mae_divides_by_the_width_of_the_return_suppor
     )
 
 
-def test_penalty_600_job_is_the_17_task_q_critic_with_only_the_intended_changes():
-    import copy
+def test_final_critic_return_support_covers_the_worst_failed_episode():
+    from open_badger.data.returns import ReturnConfig, episode_returns
 
-    from open_badger.data.returns import (
-        ReturnConfig,
-        classes_to_returns,
-        episode_returns,
-        returns_to_classes,
-    )
-
-    root = Path(__file__).resolve().parents[3] / "configs/training"
-    job, _ = load_training_config(root / "critics/latent/experiments/q_critic_penalty600.yaml")
-    expected, _ = load_training_config(root / "critics/latent/q_critic.yaml")
-    expected = copy.deepcopy(expected)
-    expected["value"].update(failure_penalty=600.0, max_episode_length=1050)
-    expected["training"]["gradient_accumulation_steps"] = 2
-    expected["training"]["checkpointing"].update(save_every_steps=125, keep_last_n=30)
-    expected["training"]["validation"]["every_steps"] = 125
-    expected["training"]["logging"]["every_steps"] = 3
-    expected["latent"]["gradient_diagnostics_every"] = 25
-    expected["finetuning"]["scheduler"]["warmup_steps"] = 180
-    expected["data"]["loader"]["batch_size"] = 64
-    assert job == expected
-    assert job["model"]["name"] == "latent_critic" and job["latent"]["loss_weight"] == 10.0
-    assert "outcome_weight" not in job["value"] and "best_metric" not in job["training"]["checkpointing"]
+    job, _ = load_training_config(REPO / "configs/experiments/critic/jepa_state_value.yaml")
     config = ReturnConfig.from_mapping(job["value"])
-    assert config.min_return == -1650.0 and config.num_bins == 201
+    assert config.min_return == -2100.0 and config.num_bins == 201
     # The longest labeled episode (1,050 frames) failing is the most negative target the data can hold.
-    worst = episode_returns(1050, False, config).min()
-    assert worst.item() == -1649.0 and returns_to_classes(worst, config).item() == 200
-    assert classes_to_returns(torch.tensor(200), config).item() == -1650.0
+    assert episode_returns(1050, False, config).min().item() == -2099.0
 
 
 def test_q_ignores_actions_when_they_are_not_an_input(critic):
@@ -231,123 +197,13 @@ def test_value_only_critic_trains_and_round_trips(critic):
         critic(use_actions=True).load_training_checkpoint_artifact(name, tensors)
 
 
-REPO = Path(__file__).resolve().parents[3]
-
-
-def factorized_batch(size=4):
-    batch = make_batch(size)
-    batch["steps_remaining"] = torch.tensor([0.0, 10.0, 525.0, 1049.0][:size])
-    return batch
-
-
 def test_latent_critics_are_registered(tmp_path):
     assert ModelRegistry.get("latent_critic") is LatentCritic
-    assert ModelRegistry.get("factorized_latent_critic") is FactorizedLatentCritic
-    assert isinstance(make_critic(tmp_path), FactorizedLatentCritic)
-
-
-def test_duration_targets_count_the_steps_left_and_ignore_the_failure_penalty(tmp_path):
-    model = make_critic(tmp_path)
-    batch = factorized_batch()
-    targets = model._duration_targets(batch, torch.device("cpu"))
-    assert targets.tolist() == [0, 2, 100, 200]
-    other = make_critic(tmp_path, failure_penalty=300.0)
-    assert torch.equal(other._duration_targets(batch, torch.device("cpu")), targets)
-    assert model.duration_grid[0] == 0 and model.duration_grid[-1] == -1050
-
-
-def test_terminal_frame_has_zero_steps_and_only_failures_carry_the_penalty():
-    terminal = ground_truth_return([0.0, 0.0], [True, False], 1200.0)
-    assert terminal.tolist() == [0.0, -1200.0]
-    assert ground_truth_return(7.0, True, 0.0).item() == -7.0
-    assert ground_truth_return(7.0, False, 300.0).item() == -307.0
-
-
-def test_outcome_target_is_episode_failure(tmp_path):
-    model = make_critic(tmp_path).eval()
-    batch = factorized_batch()
-    outputs = model(model.preprocess_batch(batch))
-    failed = torch.tensor([0.0, 0.0, 1.0, 1.0])
-    manual = (torch.nn.functional.softplus(outputs["failure_logit"]) - failed * outputs["failure_logit"]).mean()
-    assert model.outcome_loss(batch, outputs).item() == pytest.approx(manual.item(), rel=1e-5)
-    assert torch.allclose(outputs["failure_probability"], torch.sigmoid(outputs["failure_logit"]))
-
-
-def test_reconstructed_return_is_analytical_and_hard_variant_thresholds(tmp_path):
-    model = make_critic(tmp_path)
-    probabilities = torch.zeros(3, 201)
-    probabilities[torch.arange(3), torch.tensor([0, 100, 200])] = 1.0
-    outputs = {"probabilities": probabilities, "failure_probability": torch.tensor([0.2, 0.5, 0.9])}
-    duration = model.duration_grid[[0, 100, 200]]
-    assert model.expected_duration(outputs).tolist() == pytest.approx([0.0, 525.0, 1050.0])
-    soft = model.reconstructed_return(outputs, 1200.0)
-    assert torch.allclose(soft, duration - 1200.0 * torch.tensor([0.2, 0.5, 0.9]))
-    hard = model.reconstructed_return(outputs, 600.0, hard=True)
-    assert torch.allclose(hard, duration - 600.0 * torch.tensor([0.0, 1.0, 1.0]))
-    assert torch.equal(model.reconstructed_return(outputs, 0.0), duration)
-    assert torch.allclose(
-        reconstruct_return(duration, outputs["failure_probability"], 1200.0), soft
-    )
-
-
-def test_the_failure_penalty_never_reaches_losses_gradients_or_predictions(tmp_path):
-    results = []
-    for penalty in (1200.0, 300.0):
-        model = make_critic(tmp_path, failure_penalty=penalty, dropout=0.0).train()
-        result = model.training_step(factorized_batch())
-        result["loss"].backward()
-        grad = torch.cat([p.grad.flatten() for p in model.parameters() if p.grad is not None])
-        results.append((model, result, grad))
-    (first, a, grad_a), (second, b, grad_b) = results
-    assert a["loss"].item() == b["loss"].item()
-    assert torch.equal(grad_a, grad_b)
-    assert a["metrics"]["expected_return_mae"] != b["metrics"]["expected_return_mae"]
-    batch = factorized_batch()
-    first.eval(), second.eval()
-    one, two = first(first.preprocess_batch(batch)), second(second.preprocess_batch(batch))
-    for key in ("logits", "failure_logit", "failure_probability"):
-        assert torch.equal(one[key], two[key])
-    # Changing the penalty at inference only moves the reconstruction, by exactly delta * P(failure).
-    low, high = first.reconstructed_return(one, 600.0), first.reconstructed_return(one, 1800.0)
-    assert torch.allclose(low - high, 1200.0 * one["failure_probability"], atol=1e-4)
-    assert torch.equal(one["logits"], first(first.preprocess_batch(batch))["logits"])
-
-
-def test_training_loss_combines_duration_outcome_and_prediction(tmp_path):
-    model = make_critic(tmp_path, outcome_weight=2.0).train()
-    result = model.training_step(factorized_batch())
-    m = result["metrics"]
-    expected = m["loss_duration"] + 2.0 * m["loss_outcome"] + 0.1 * m["loss_pred"]
-    assert result["loss"].item() == pytest.approx(expected, rel=1e-5)
-    assert m["loss_total"] == pytest.approx(expected, rel=1e-5)
-    assert m["loss_outcome_weighted"] == pytest.approx(2.0 * m["loss_outcome"], rel=1e-5)
-    model.eval()
-    result = model.training_step(factorized_batch())
-    m = result["metrics"]
-    assert result["loss"].item() == pytest.approx(m["loss_duration"] + 2.0 * m["loss_outcome"], rel=1e-5)
-    assert {"accuracy", "expected_abs_bin_error", "expected_duration_mae", "outcome_accuracy", "brier",
-            "mean_pred_failure_prob", "actual_failure_rate", "expected_return_mae",
-            "expected_return_mae_hard", "expected_return_bucket_error"} <= set(m)
-    assert m["actual_failure_rate"] == 0.5
-
-
-def test_gradient_diagnostics_cover_every_objective_pair_and_block(tmp_path):
-    model = make_critic(tmp_path, gradient_diagnostics_every=1).train()
-    metrics = model.training_step(factorized_batch())["metrics"]
-    for scope in ("", "_block0", "_block1"):
-        for name in ("duration", "outcome", "pred"):
-            assert metrics[f"grad_norm_{name}{scope}"] > 0
-            assert metrics[f"grad_wnorm_{name}{scope}"] > 0
-        for pair in ("duration_outcome", "duration_pred", "outcome_pred"):
-            assert -1.0 - 1e-5 <= metrics[f"grad_cos_{pair}{scope}"] <= 1.0 + 1e-5
-        for ratio in ("outcome_to_duration", "pred_to_duration", "pred_to_outcome"):
-            assert metrics[f"grad_ratio_{ratio}{scope}"] > 0
-    assert metrics["grad_wnorm_pred"] == pytest.approx(0.1 * metrics["grad_norm_pred"], rel=1e-5)
-    assert all(p.grad is None for p in model.parameters())
+    assert isinstance(ModelRegistry.build_from_config(make_config(tmp_path)), LatentCritic)
 
 
 def test_checkpoint_snapshots_are_kept_outside_the_rolling_set(tmp_path):
-    model = make_critic(tmp_path)
+    model = ModelRegistry.build_from_config(make_config(tmp_path))
     manager = TrainingCheckpointManager(tmp_path / "ckpt", keep_last_n=1, identity={"run": "x"})
     optimizer = torch.optim.AdamW(model.parameters())
     manager.save_snapshot("best", model, step=5, metrics={"val/expected_return_mae": 3.0})
@@ -394,36 +250,6 @@ def test_job_overrides_apply_to_the_data_config_too(tmp_path):
     )
     _, data = load_training_config(tmp_path / "job.yaml")
     assert data["loader"] == {"batch_size": 64, "shuffle": True}
-
-
-def test_shipped_factorized_job_composes_and_leaves_the_baseline_alone():
-    model, data = load_training_config(REPO / "configs/training/critics/latent/factorized.yaml")
-    assert model["model"]["name"] == "factorized_latent_critic"
-    assert data["loader"]["batch_size"] == 64 and model["training"]["gradient_accumulation_steps"] == 2
-    assert model["value"]["max_episode_length"] == 1050 and model["value"]["outcome_weight"] == 1.0
-    assert model["value"]["failure_penalty"] == 1200.0 and model["value"]["num_bins"] == 201
-    assert model["latent"]["loss_weight"] == 10.0 and model["latent"]["gradient_diagnostics_every"] == 25
-    assert model["training"]["checkpointing"]["best_metric"] == "val/expected_return_mae"
-    assert model["training"]["validation"]["every_steps"] == model["training"]["checkpointing"]["save_every_steps"] == 125
-    assert model["training"]["logging"]["every_steps"] == 3
-    assert model["finetuning"]["scheduler"]["warmup_steps"] == 180
-    assert model["finetuning"]["optimizer"]["learning_rate"] == 3.0e-4
-    assert model["training"]["epochs"] == 5 and len(model["input"]["task_names"]) == 17
-    assert data["latents"]["cache_dir"] == "datasets/robocasa-atomic-17-vjepa256"
-    baseline, baseline_data = load_training_config(REPO / "configs/training/critics/latent/q_critic.yaml")
-    assert baseline["model"]["name"] == "latent_critic"
-    assert baseline_data["loader"]["batch_size"] == 32 and baseline["value"]["max_episode_length"] == 1200
-    assert "best_metric" not in baseline["training"]["checkpointing"]
-
-
-def test_state_only_job_differs_from_the_action_job_only_in_the_action_input():
-    with_actions, data = load_training_config(REPO / "configs/training/critics/latent/factorized.yaml")
-    state_only, state_data = load_training_config(
-        REPO / "configs/training/critics/latent/experiments/factorized_state_only.yaml"
-    )
-    assert with_actions["input"]["use_actions"] is True and state_only["input"]["use_actions"] is False
-    with_actions["input"]["use_actions"] = False
-    assert with_actions == state_only and data == state_data
 
 
 WEIGHTING = {"profile": "onset_ramp", "normalization": "global_mean", "min_weight": 0.25, "ramp_frames": 32,

@@ -4,13 +4,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import torch
 from torch import nn
-
-if TYPE_CHECKING:
-    from open_badger.data.schema import DatasetMetadata
 
 
 class Model(nn.Module, ABC):
@@ -81,14 +78,6 @@ class Model(nn.Module, ABC):
         """Whether batch preprocessing also places model inputs on the device."""
         return False
 
-    def configure_dataset(
-        self,
-        metadata: DatasetMetadata,
-        *,
-        native_metadata: Any | None = None,
-    ) -> None:
-        """Configure optional model-specific preprocessing from dataset metadata."""
-
     def optimizer_parameter_groups(self) -> list[dict[str, Any]]:
         """Return trainable parameters using the default single optimizer group."""
         parameters = [parameter for parameter in self.parameters() if parameter.requires_grad]
@@ -107,12 +96,6 @@ class Model(nn.Module, ABC):
         if artifact_name != "model.safetensors":
             raise ValueError(f"Unsupported safe-tensor checkpoint artifact: {artifact_name!r}.")
         self.load_state_dict(dict(tensors), strict=True)
-
-    def predict_action_chunk_from_batch(self, batch: Any, **kwargs: Any) -> torch.Tensor:
-        """Predict a VLA action chunk from a batch containing observations but no target."""
-        raise NotImplementedError(
-            f"{self.__class__.__name__} does not implement VLA action-chunk prediction."
-        )
 
     @abstractmethod
     def build_network(self) -> None:

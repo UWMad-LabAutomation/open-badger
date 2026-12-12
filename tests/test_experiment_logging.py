@@ -3,7 +3,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from open_badger.logging import ExperimentLogger
+from open_badger.experiment_logging import ExperimentLogger
 
 
 def test_experiment_logger_fans_metrics_out_to_tensorboard_and_wandb(

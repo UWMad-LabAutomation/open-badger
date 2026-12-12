@@ -16,7 +16,7 @@ from open_badger.analysis.advantages.labels import (
     job_settings,
 )
 from open_badger.analysis.common import correlation
-from open_badger.evaluation.metrics import advantage_summary, auroc
+from open_badger.evaluation import advantage_summary, auroc
 
 
 def select(df: pd.DataFrame, *, group: str | None = None, task: str = "ALL", source: str = "all", outcome: str = "all", nonterminal: bool = False) -> pd.DataFrame:
@@ -80,7 +80,7 @@ def memorization_table(df: pd.DataFrame, tasks: list[str], near: float) -> pd.Da
     return pd.DataFrame(rows)
 
 def value_quality_table(df: pd.DataFrame, tasks: list[str]) -> pd.DataFrame:
-    """Error of the value estimate against the return, and for Q-based sources the action sensitivity that validates marginalizing."""
+    """Error of the value estimate against the return."""
     rows = []
     for vs, d in df.groupby("value_source"):
         for group in GROUPS:
@@ -89,13 +89,8 @@ def value_quality_table(df: pd.DataFrame, tasks: list[str]) -> pd.DataFrame:
                 if not len(s):
                     continue
                 v, r = s.value.to_numpy(), s.mc_return.to_numpy()
-                row = {"value_source": vs, "group": group, "task": task, "chunks": len(s), "value_mae": float(np.abs(v - r).mean()),
-                       "value_bias": float((v - r).mean()), "value_corr": correlation(v, r)}
-                if s.q_recorded.notna().any():
-                    q = s.q_recorded.to_numpy()
-                    row.update({"q_recorded_mae": float(np.abs(q - r).mean()), "q_recorded_corr": correlation(q, r),
-                                "mean_abs_q_minus_value": float(np.abs(q - v).mean()), "value_action_std": float(s.value_action_std.mean())})
-                rows.append(row)
+                rows.append({"value_source": vs, "group": group, "task": task, "chunks": len(s), "value_mae": float(np.abs(v - r).mean()),
+                             "value_bias": float((v - r).mean()), "value_corr": correlation(v, r)})
     return pd.DataFrame(rows)
 
 def separation_table(df: pd.DataFrame, tasks: list[str]) -> pd.DataFrame:

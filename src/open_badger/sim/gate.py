@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 
+from open_badger.config import read_config
 from open_badger.sim import scenes as S
 
 
@@ -68,7 +68,7 @@ def frame_difference(rendered: np.ndarray, recorded: np.ndarray) -> dict[str, fl
 
 
 def replay_episode(env: Any, adapter: Any, dataset: Path, episode: int, frames: Sequence[int], image_dir: Path) -> dict[str, Any]:
-    from open_badger.sim.env import CAMERAS, flat_state, load_scene
+    from open_badger.sim.rollout import CAMERAS, flat_state, load_scene
 
     states = S.read_states(dataset, episode)
     actions = S.read_env_actions(dataset, episode)
@@ -149,14 +149,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    config = read_config(args.config)
     output = args.output_dir or Path(config["output_dir"]) / "gate"
     output.mkdir(parents=True, exist_ok=True)
     camera, gate = config["camera"], config["gate"]
     report: dict[str, Any] = {"gl": gl_info(), "tasks": {}}
     print(json.dumps(report["gl"]), flush=True)
 
-    from open_badger.sim.env import PolicyAdapter, make_env
+    from open_badger.sim.rollout import PolicyAdapter, make_env
 
     for task, spec in config["tasks"].items():
         if args.tasks and task not in args.tasks:

@@ -7,13 +7,12 @@ Statistics are then taken from blocks of that one distance matrix for two sets:
   all    every autonomous rollout (any split); reference humans: all humans
   train  the rollouts of the training pool (train split minus the fixed test split); reference humans: training humans
 
-Primary result: S vs F within the set, the same statistics as the six-task audit (the ``train`` set
-reproduces that audit exactly for its tasks; ``verify`` checks it). Reference result: HS vs HF, how
+Primary result: S vs F within the set. Reference result: HS vs HF, how
 much farther failed than successful rollouts are from the humans (statistics under ``ref__``), plus
 the human-human distances (``hh__``), so all six distance distributions HH, SS, FF, HS, HF, SF exist.
 
-Stages (each resumes from its saved files): verify, benchmark, visual, state, joint, cohort,
-temporal, reference, plots, report. See configs/analysis/divergence.yaml.
+Stages (each resumes from its saved files): visual, state, joint, cohort, temporal, reference,
+plots, report. See configs/analysis/divergence.yaml.
 """
 
 from __future__ import annotations
@@ -30,7 +29,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import torch
-import yaml
 
 from open_badger.analysis.common import (
     TaskPlan,
@@ -50,8 +48,6 @@ from open_badger.analysis.divergence.populations import (
     SETS,
     PopulationPlan,
     build_population_plans,
-    episode_table,
-    speed_summary,
 )
 from open_badger.analysis.divergence.reference import (
     ReferenceAnalyzer,
@@ -78,14 +74,14 @@ from open_badger.analysis.divergence.tokens import (
     token_distances,
     verification_error,
 )
-from open_badger.config import load_training_config
+from open_badger.config import load_training_config, read_config
 from open_badger.data.latents import LatentCache
 from open_badger.data.lerobot import observation_history_stride
-from open_badger.data.provenance import excluded_episodes
+from open_badger.data.returns import excluded_episodes
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-STAGES = ("verify", "benchmark", "visual", "state", "joint", "cohort", "temporal", "reference", "plots", "report")
+STAGES = ("visual", "state", "joint", "cohort", "temporal", "reference", "plots", "report")
 GROUP_CODE = {g: i for i, g in enumerate(GROUPS)}
 META_KEYS = ("episodes", "success", "episode_lengths", "timestep", "n_success", "n_failure", "n_human", "human_episodes")
 
@@ -309,7 +305,7 @@ def write_temporal_tables(setup: Setup) -> None:
 
 def load_config(path: Path) -> dict[str, Any]:
     """Analysis settings from a YAML file."""
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return read_config(path)
 
 
 # ---- setup ------------------------------------------------------------------------------------
@@ -748,112 +744,6 @@ def run_cohort(setup: PopulationSetup, device: torch.device) -> None:
         print(f"[{plan.task}] cohorts saved", flush=True)
 
 
-# ---- verify -----------------------------------------------------------------------------------
-
-
-def compare_previous(setup: PopulationSetup, previous: Path, kind: str, task: str, frame: int, prefix: str = "") -> dict[str, float] | None:
-    """Largest relative difference between the ``train`` set and the six-task audit at one timestep."""
-    old_store, new_store = StatStore(previous / kind), setup.store("train", kind)
-    if not (old_store.has(task, frame) and new_store.has(task, frame)):
-        return None
-    old, new = old_store.load(task, frame), new_store.load(task, frame)
-    if not bool(old["eligible"]):
-        return {} if not bool(new["eligible"]) else {"eligibility": 1.0}
-    if old["episodes"].tolist() != new["episodes"].tolist():
-        return {"episodes": 1.0}
-    worst: dict[str, float] = {}
-    for key, value in old.items():
-        if key.startswith(("D_", "info_")) or key in META_KEYS or key in ("eligible", "alphas") or key.endswith("__episodes"):
-            continue
-        if f"{prefix}{key}" not in new or new[f"{prefix}{key}"].shape != value.shape or not np.issubdtype(value.dtype, np.floating):
-            continue
-        a, b = value.astype(np.float64), new[f"{prefix}{key}"].astype(np.float64)
-        ok = np.isfinite(a) & np.isfinite(b)
-        if ok.any():
-            absolute = np.abs(a[ok] - b[ok])
-            worst[key] = float(np.max(absolute if key.endswith("p_perm") else absolute / np.maximum(np.abs(a[ok]), 1.0)))
-    return worst
-
-
-def run_verify(setup: PopulationSetup, device: torch.device) -> None:
-    """Check that the ``train`` set reproduces the six-task audit and write ``verify.json``."""
-    previous = setup.resolve(setup.config.get("previous_root", "outputs/token_divergence"))
-    failures: list[str] = []
-    report: dict[str, Any] = {"tasks": {}}
-    for plan in setup.plans:
-        info: dict[str, Any] = {"episodes": len(plan.episodes), "groups": {g: plan.groups.count(g) for g in GROUPS},
-                                "train_rollouts": len(plan.rollouts(True)), "all_rollouts": len(plan.rollouts(False)), "speed": speed_summary(plan)}
-        for e, g in zip(plan.episodes, plan.groups, strict=True):
-            record = setup.records[e]
-            if (g == "H") != (record["source"] == "human") or bool(record["success"]) != (g in ("H", "S")):
-                failures.append(f"episode {e}: group {g} contradicts its record")
-        if (previous / "visual" / plan.task).is_dir():
-            deviations: dict[str, float] = {}
-            for kind, prefix in (("visual", ""), ("state", ""), ("joint", "complete__")):
-                for frame in setup.frames(plan):
-                    result = compare_previous(setup, previous, kind, plan.task, frame, "" if kind != "joint" else "")
-                    if result is None:
-                        continue
-                    for k, v in result.items():
-                        deviations[f"{kind}/{k}"] = max(deviations.get(f"{kind}/{k}", 0.0), v)
-            info["max_deviation_from_previous"] = deviations
-            info["previous_compared"] = bool(deviations) or any(setup.store("train", k).frames(plan.task) for k in ("visual", "state"))
-            for k, v in deviations.items():
-                limit = 5e-3 if k.endswith("p_perm") else 1e-3
-                if k.split("/")[1] in ("episodes", "eligibility") or v > limit:
-                    failures.append(f"{plan.task} {k}: deviation {v:.3g} from the previous audit")
-        report["tasks"][plan.task] = info
-    report.update(failures=failures, passed=not failures, populations={g: sum(p.groups.count(g) for p in setup.plans) for g in GROUPS})
-    write_json(setup.output / "verify.json", report)
-    write_json(setup.output / "episodes.json", [row for plan in setup.plans for row in episode_table(plan)])
-    print(json.dumps({k: v for k, v in report.items() if k != "tasks"}, indent=2, default=float))
-    if failures:
-        raise SystemExit(f"{len(failures)} checks failed; first: {failures[0]}")
-
-
-# ---- benchmark --------------------------------------------------------------------------------
-
-
-def run_benchmark(setup: PopulationSetup, device: torch.device, args: argparse.Namespace) -> None:
-    """Time one timestep of the visual stage and write ``benchmark.json``."""
-    plan = setup.plans[0]
-    contexts = setup.contexts(plan)
-    cache = setup.open_cache()
-    frames = [t for t in setup.frames(plan) if any(sf.ok for sf in frame_sets(setup, plan, t, contexts))]
-    frame = args.timestep if args.timestep is not None else max(frames, key=lambda t: len(plan.active(t)))
-    if device.type == "cuda":
-        torch.cuda.reset_peak_memory_stats(device)
-    with ThreadPoolExecutor(int(setup.config["distance"]["io_threads"])) as pool:
-        started = time.monotonic()
-        stack = load_token_stack(cache, plan, frame, pool)
-        read = time.monotonic() - started
-    timings: dict[str, float] = {}
-    started = time.monotonic()
-    arrays, matrices, info = visual_frame(setup, plan, frame, stack, contexts, device, visual_method(setup), timings)
-    total = time.monotonic() - started
-    scratch = StatStore(setup.output / "_benchmark")
-    sizes = {name: scratch.save(name, frame, values).stat().st_size for name, values in arrays.items()}
-    matrix_size = scratch.save("matrices", frame, matrices).stat().st_size
-    for path in (setup.output / "_benchmark").rglob("*.npz"):
-        path.unlink()
-    for path in sorted((setup.output / "_benchmark").glob("*"), reverse=True):
-        path.rmdir()
-    (setup.output / "_benchmark").rmdir()
-    n_ref = len(plan.active(frame))
-    timesteps = [(len(p.active(t))) for p in setup.plans for t in setup.frames(p)]
-    estimate = sum(total * (0.2 + 0.8 * (n / n_ref) ** 2) for n in timesteps)
-    report = {
-        "task": plan.task, "frame": frame, "active_episodes": n_ref, "device": str(device), "read_seconds": read, "frame_seconds": total,
-        "seconds_by_part": timings, **info, "bytes_per_timestep": {**sizes, "matrices": matrix_size},
-        "timesteps": len(timesteps), "estimated_hours_visual_stage": estimate / 3600,
-        "estimated_gib_on_disk": len(timesteps) * (sum(sizes.values()) + matrix_size) / 2**30,
-        "peak_gpu_gib": torch.cuda.max_memory_allocated(device) / 2**30 if device.type == "cuda" else None,
-        "statistics": dict(vars(setup.options)),
-    }
-    write_json(setup.output / "benchmark.json", report)
-    print(json.dumps(report, indent=2, default=float))
-
-
 # ---- temporal and reference tables --------------------------------------------------------------
 
 
@@ -936,7 +826,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tasks", nargs="+")
     parser.add_argument("--device")
     parser.add_argument("--method", choices=("auto", "cdist", "tiled"))
-    parser.add_argument("--timestep", type=int, help="Frame for the benchmark.")
     parser.add_argument("--frames", nargs="+", type=int, help="Only these timesteps (smoke runs).")
     parser.add_argument("--output-root", help="Override output_root.")
     parser.add_argument("--only", nargs="+", help="Restrict plots to these kinds.")
@@ -961,8 +850,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Task set {setup.label!r}: {[p.task for p in setup.plans]}; episodes {counts} (humans are a separate reference "
           f"population); {setup.geometry.count} tokens per observation; stages {stages}")
     runners = {
-        "verify": lambda: run_verify(setup, device),
-        "benchmark": lambda: run_benchmark(setup, device, args),
         "visual": lambda: run_visual(setup, device),
         "state": lambda: run_state(setup, device),
         "joint": lambda: run_joint(setup, device),

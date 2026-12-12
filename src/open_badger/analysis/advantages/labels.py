@@ -14,7 +14,6 @@ import pandas as pd
 from open_badger.analysis.advantages.nstep import (
     CHUNK_PHASES,
     TERMINAL_KINDS,
-    ChunkPool,
     anchor_count,
     chunk_phase,
     nstep_advantages,
@@ -103,18 +102,6 @@ def stage_counts(config: Mapping[str, Any], out: Path) -> None:
     total = table[(table.task == "ALL") & (table.source == "rollout")].groupby("group")[["episodes", "chunks"]].sum()
     print("\nautonomous rollouts (all tasks):\n" + total.to_string())
 
-def _anchor_rows(dataset: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """``(actions, is_pad, task, episode, frame)`` of every anchor of a (sub)set, without reading any latents."""
-    import torch
-    from torch.utils.data import Subset
-
-    base, indices = (dataset.dataset, list(dataset.indices)) if isinstance(dataset, Subset) else (dataset, list(range(len(dataset))))
-    frames = base.anchor_table()[1]
-    actions, pads, tasks, episodes, anchor = [], [], [], [], []
-    for i in indices:
-        action, pad, task, episode = base.action_chunk(i)
-        actions.append(action), pads.append(pad), tasks.append(task), episodes.append(episode), anchor.append(int(frames[i]))
-    return (torch.stack(actions).numpy(), torch.stack(pads).numpy(), np.array(tasks), np.array(episodes), np.array(anchor))
 
 def _restrict(dataset: Any, keep: set[int]) -> Any:
     """The anchors of a (sub)set that belong to the given episodes."""
@@ -125,12 +112,12 @@ def _restrict(dataset: Any, keep: set[int]) -> Any:
     return Subset(base, [i for i in indices if episodes[i] in keep])
 
 def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, workers: int | None) -> None:
-    """Run both critics over every anchor and save the values of each split."""
+    """Run the critics over every anchor and save the values of each split."""
     import torch
     from torch.utils.data import ConcatDataset, DataLoader
 
-    from open_badger.data import classes_to_returns, episode_sources
-    from open_badger.evaluation.loading import load_critic, loader_options
+    from open_badger.data import classes_to_returns
+    from open_badger.evaluation import load_critic, loader_options
     from open_badger.training.datasets import prepare_training_data
     from open_badger.training.run import build_parser
 
@@ -148,36 +135,22 @@ def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, wo
         found = {split: sum(len(d) for d in subsets) for split, subsets in datasets.items()}
         if any(found[split] != expected.get(split, 0) for split in SPLITS):
             raise ValueError(f"Anchors of the selected episodes {found} do not match the outcomes records {expected}.")
-    records = load_episode_records(data_config["source"].get("outcomes_path") or Path(data_config["source"]["root"]) / OUTCOMES_RELATIVE_PATH)
     loader = loader_options(data_config, batch_size, workers)
 
-    models: dict[str, tuple[str, Any]] = {}
+    models: dict[str, Any] = {}
     info: dict[str, Any] = {}
     for name, spec in config["critics"].items():
-        model, step = load_critic(Path(spec["config"]), None, Path(spec["checkpoint"]), metadata, train_set.meta)
-        if bool(model.use_actions) != (spec["kind"] == "q"):
-            raise ValueError(f"Critic {name!r} is declared {spec['kind']!r} but use_actions={model.use_actions}.")
-        models[name] = (spec["kind"], model)
+        model, step = load_critic(Path(spec["config"]), None, Path(spec["checkpoint"]), metadata)
+        if model.use_actions:
+            raise ValueError(f"Critic {name!r} is action-conditioned; the advantage labels need state-value critics.")
+        models[name] = model
         info[name] = {**spec, "step": step}
-    tasks = [list(m.task_names) for _, m in models.values()]
+    tasks = [list(m.task_names) for m in models.values()]
     if any(t != tasks[0] for t in tasks):
         raise ValueError("The critics disagree on the task order.")
-    ref = next(iter(models.values()))[1]
+    ref = next(iter(models.values()))
     return_config = train_set.config
     grid = classes_to_returns(torch.arange(ref.num_value_bins), return_config)
-
-    marginal = config["marginalization"]
-    pool_state = None
-    if any(kind == "q" for kind, _ in models.values()):
-        parts = [_anchor_rows(d) for subsets in datasets.values() for d in subsets]
-        actions, pads, ptasks, pepisodes, pframes = (np.concatenate([p[i] for p in parts]) for i in range(5))
-        sources = episode_sources(records, np.unique(pepisodes).tolist())
-        keep = np.array([sources[int(e)] in marginal["pool_sources"] for e in pepisodes])
-        if not keep.any():
-            raise ValueError(f"No anchors come from the pool sources {marginal['pool_sources']}.")
-        pool_state = (ChunkPool(ptasks[keep], pepisodes[keep], pframes[keep], seed=int(marginal["seed"])), torch.from_numpy(actions[keep]),
-                      torch.from_numpy(pads[keep]))
-        print(f"action pool: {int(keep.sum())} chunks from sources {marginal['pool_sources']}")
 
     def expected(model: Any, outputs: Mapping[str, torch.Tensor]) -> torch.Tensor:
         return (outputs["probabilities"].float() * grid.to(outputs["probabilities"].device)).sum(-1)
@@ -195,26 +168,8 @@ def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, wo
             for name, key in (("episode", "episode_index"), ("frame", "frame_index"), ("task", "task_id"), ("length", "episode_length"),
                               ("success", "success"), ("return", "return")):
                 add(name, torch.as_tensor(batch[key]))
-            task_ids, episode_ids, frame_ids = (torch.as_tensor(batch[k]).reshape(-1).tolist() for k in ("task_id", "episode_index", "frame_index"))
-            for name, (kind, model) in models.items():
-                inputs = model.preprocess_batch(batch)
-                if kind == "state":
-                    add(f"{name}__value", expected(model, model(inputs)))
-                    continue
-                add(f"{name}__q", expected(model, model(inputs)))
-                pool, pool_actions, pool_pads = pool_state
-                for tag in ("any", "frame"):
-                    draws = []
-                    for _ in range(int(marginal["samples"])):
-                        picks = pool.any_frame(task_ids, episode_ids) if tag == "any" else pool.frame_matched(task_ids, frame_ids, episode_ids)
-                        picks = torch.from_numpy(picks)
-                        action = pool_actions[picks].to(model.device, torch.float32)
-                        swapped = {**inputs, "action": model._normalize(action, model.action_q01, model.action_q99),
-                                   "action_is_pad": pool_pads[picks].to(model.device, torch.bool)}
-                        draws.append(expected(model, model(swapped)))
-                    draws = torch.stack(draws)
-                    add(f"{name}__value_{tag}", draws.mean(0))
-                    add(f"{name}__value_{tag}_std", draws.std(0))
+            for name, model in models.items():
+                add(f"{name}__value", expected(model, model(model.preprocess_batch(batch))))
         merged = {name: np.concatenate(parts) for name, parts in rows.items()}
         for name in ("episode", "frame", "task", "length"):
             merged[name] = merged[name].astype(np.int64)
@@ -233,22 +188,14 @@ def stage_infer(config: Mapping[str, Any], out: Path, batch_size: int | None, wo
         print(f"{split}: {counts[split]} anchors")
     meta = {"tasks": tasks[0], "anchor_stride": int(data_config["latents"]["anchor_stride"]), "horizon": int(data_config["sampling"]["action_horizon"]),
             "step_penalty": return_config.step_penalty, "failure_penalty": return_config.failure_penalty, "num_bins": return_config.num_bins,
-            "critics": info, "marginalization": dict(marginal), "anchors": counts}
+            "critics": info, "anchors": counts}
     (out / "inference.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-def value_sources(config: Mapping[str, Any]) -> list[dict[str, str | None]]:
-    """``name``, ``critic`` and the prediction columns of every value source."""
-    out: list[dict[str, str | None]] = []
-    for critic, spec in config["critics"].items():
-        if spec["kind"] == "state":
-            out.append({"name": critic, "critic": critic, "value": f"{critic}__value", "q": None, "spread": None})
-        else:
-            for tag in ("frame", "any"):
-                out.append({"name": f"{critic}_{tag}", "critic": critic, "value": f"{critic}__value_{tag}", "q": f"{critic}__q",
-                            "spread": f"{critic}__value_{tag}_std"})
-    return out
+def value_sources(config: Mapping[str, Any]) -> list[dict[str, str]]:
+    """``name``, ``critic`` and the prediction column of every value source."""
+    return [{"name": critic, "critic": critic, "value": f"{critic}__value"} for critic in config["critics"]]
 
-def label_frame(P: Mapping[str, np.ndarray], source: Mapping[str, str | None], split: str, settings: Mapping[str, Any], config: Mapping[str, Any]) -> pd.DataFrame:
+def label_frame(P: Mapping[str, np.ndarray], source: Mapping[str, str], split: str, settings: Mapping[str, Any], config: Mapping[str, Any]) -> pd.DataFrame:
     """Advantage labels of one split and value source, with chunk phases and loss weights."""
     n, stride, horizon = int(config["advantage"]["n_step"]), settings["stride"], settings["horizon"]
     tasks, records = settings["tasks"], settings["records"]
@@ -270,8 +217,6 @@ def label_frame(P: Mapping[str, np.ndarray], source: Mapping[str, str | None], s
         "predicted_future_value": result["predicted_future_value"], "advantage": result["advantage"],
         "n_step": n, "onset": onset, "chunk_phase": [CHUNK_PHASES[k] for k in phase],
         "divergence_weight": phase_weights(phase, config.get("chunk_weights")),
-        "q_recorded": P[source["q"]].astype(np.float64) if source["q"] else np.nan,
-        "value_action_std": P[source["spread"]].astype(np.float64) if source["spread"] else np.nan,
     })
     return df
 

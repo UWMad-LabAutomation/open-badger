@@ -23,6 +23,7 @@ from typing import Any
 
 import yaml
 
+from open_badger.config import read_config
 from open_badger.launch.sagemaker import CHECKPOINT_DIR, DATASET_DIR, INPUTS_DIR, OUTPUT_DATA_DIR
 
 RESOLVED_CONFIG = Path("/opt/ml/sim_config.yaml")
@@ -45,7 +46,7 @@ def policy_checkpoint(name: str, spec: Mapping[str, Any], channels_dir: Path, tr
     if spec.get("checkpoint") is None:
         from open_badger.groot.train import resolve_checkpoint
 
-        return resolve_checkpoint(yaml.safe_load(training_config.read_text(encoding="utf-8"))["model"])
+        return resolve_checkpoint(read_config(training_config)["model"])
     path = channels_dir / name
     if not (path / "config.json").is_file():
         raise SystemExit(f"Policy {name}: no config.json in channel {path}.")
@@ -95,7 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    config = read_config(args.config)
     resolved = resolve_config(config, args.dataset_dir, args.inputs_dir, args.results_dir)
     missing = [spec["dataset"] for spec in resolved["tasks"].values() if not Path(spec["dataset"]).is_dir()]
     if args.mode == "eval" and not Path(resolved["scenes"]["manifest"]).is_file():

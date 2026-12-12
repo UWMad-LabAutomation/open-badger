@@ -15,8 +15,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from open_badger.config import read_config
 from open_badger.groot.labels import label_summary, load_anchor_table, make_labels
 from open_badger.groot.objective import MODES, ObjectiveConfig
 from open_badger.groot.subset import episodes_of, summarize
@@ -28,7 +27,7 @@ MODE_GROUPS = {"sl": ("success",), "recap": ("success", "failure"), "recap_plus"
 def build_parser() -> argparse.ArgumentParser:
     """Command-line options of ``badger groot train``."""
     parser = argparse.ArgumentParser(prog="badger groot train", description=__doc__.split("\n\n")[0])
-    parser.add_argument("--config", type=Path, default=Path("configs/training/vla/groot.yaml"))
+    parser.add_argument("--config", type=Path, default=Path("configs/models/groot_n1_5.yaml"))
     parser.add_argument("--mode", choices=MODES, required=True)
     parser.add_argument("--output-dir", type=Path, default=None, help="Default: <output_root>/<mode>.")
     parser.add_argument("--max-steps", type=int, default=None, help="Override optimization.max_steps (smoke runs).")
@@ -96,7 +95,7 @@ def training_arguments(config: dict[str, Any], output_dir: Path, args: argparse.
 def main(argv: list[str] | None = None) -> int:
     """Build the data and model, log the resolved configuration, and train (or only audit the parameters)."""
     args = build_parser().parse_args(argv)
-    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    config = read_config(args.config)
     if args.micro_batch_size is not None:
         config["optimization"]["micro_batch_size"] = args.micro_batch_size
     if args.grad_accumulation is not None:

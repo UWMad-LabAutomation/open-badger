@@ -48,10 +48,6 @@ data = [
     "boto3>=1.34",
 ]
 
-lora = [
-    "peft>=0.14",
-]
-
 logging = [
     "wandb>=0.17",
     "tensorboard>=2.17",

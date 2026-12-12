@@ -307,7 +307,7 @@ def _preflight(plan: SweepPlan, selected: list[ExperimentPlan], *, resume: bool,
 def build_parser() -> argparse.ArgumentParser:
     """Parser of ``badger sweep``."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/sweeps/critic_scaling.yaml")
+    parser.add_argument("--config", type=Path, default=REPO_ROOT / "configs/experiments/critic/scaling.yaml")
     parser.add_argument("--sweep", nargs="+", default=["all"], help="Sweep keys from the config (A, B) or 'all'.")
     parser.add_argument("--experiment", action="append", help="Run only this experiment id (repeatable).")
     parser.add_argument("--dry-run", action="store_true", help="Print the experiment matrix and launch nothing.")

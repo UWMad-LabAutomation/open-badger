@@ -6,7 +6,7 @@ encoded once. Each camera's clip is ``observation_history_steps`` frames spaced
 its first frame. Episodes already in the cache are skipped, so an interrupted run resumes.
 
 Usage:
-    badger encode-latents --config configs/training/critics/latent/q_critic.yaml
+    badger encode-latents --config configs/experiments/critic/jepa_state_value.yaml
     badger encode-latents --config ... --image-size 256 --output /tmp/c256 --episodes 0 1 2
 """
 

@@ -1,4 +1,4 @@
-"""Build SageMaker training-job requests that run ``badger train`` in the project image.
+"""Build SageMaker training-job requests that run the GR00T and simulation jobs in their project images.
 
 The image carries the dependencies; the project code is shipped separately as an S3
 tarball and unpacked at job start, so editing code does not require rebuilding and
@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
+from open_badger.config import read_config
 
 IMAGE_ROOT = "/workspace/open-badger"
 DATASET_DIR = "/opt/ml/input/data/dataset"
@@ -28,7 +28,7 @@ REQUIRED_FIELDS = ("region", "role_arn", "image_uri", "s3.bucket", "s3.dataset_u
 
 def load_launch_config(path: str | Path) -> dict[str, Any]:
     """Launch settings from a YAML file."""
-    loaded = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    loaded = read_config(Path(path))
     if not isinstance(loaded, dict):
         raise TypeError(f"Launch config must contain a YAML mapping: {path}")
     return loaded
@@ -81,41 +81,8 @@ def package_code(root: str | Path, destination: str | Path) -> Path:
     return destination_path
 
 
-def build_train_args(
-    config: Mapping[str, Any],
-    job_name: str,
-    extra_args: Sequence[str] = (),
-) -> list[str]:
-    """``badger train`` arguments mapping the job onto SageMaker's /opt/ml paths."""
-    training = config.get("training", {}) or {}
-    wandb = config.get("wandb", {}) or {}
-    args = [
-        "--config", str(training.get("config", "configs/training/vla/molmoact2.yaml")),
-        "--backend", "local",
-        "--dataset-id", "local",
-        "--data-root", DATASET_DIR,
-        "--checkpoint-dir", CHECKPOINT_DIR,
-        # A spot restart reuses the job name, so checkpoints restored from S3 are resumed.
-        "--resume-from", "auto",
-        "--tensorboard", "--tensorboard-dir", f"{OUTPUT_DATA_DIR}/tensorboard",
-    ]
-    if wandb.get("enabled", False):
-        args += ["--wandb", "--wandb-run-id", job_name]
-        if wandb.get("project"):
-            args += ["--wandb-project", str(wandb["project"])]
-        if wandb.get("group"):
-            args += ["--wandb-group", str(wandb["group"])]
-    args += [str(arg) for arg in training.get("args", []) or []]
-    args += [str(arg) for arg in extra_args]
-    return args
-
-
-# ``bash -c SCRIPT train ARGS...`` makes each ContainerArguments element a separate "$@" word, so
+# ``bash -c SCRIPT name ARGS...`` makes each ContainerArguments element a separate "$@" word, so
 # the script stays short. SageMaker limits every entrypoint/argument element to 256 characters.
-ENTRYPOINT_SCRIPT = (
-    f"set -euo pipefail; cd {IMAGE_ROOT}; rm -rf src/open_badger configs; "
-    f'tar -xzf {CODE_ARCHIVE} -C {IMAGE_ROOT}; exec python3 -m open_badger train "$@"'
-)
 GROOT_ENTRYPOINT_SCRIPT = (
     f"set -euo pipefail; cd {IMAGE_ROOT}; rm -rf src/open_badger configs; "
     f'tar -xzf {CODE_ARCHIVE} -C {IMAGE_ROOT}; exec python3 -m open_badger.launch.groot_job "$@"'
@@ -182,16 +149,15 @@ def build_training_job_request(
     config: Mapping[str, Any],
     *,
     job_name: str,
-    extra_args: Sequence[str] = (),
+    entrypoint: Sequence[str],
+    arguments: Sequence[str],
     environment: Mapping[str, str] | None = None,
-    entrypoint: Sequence[str] | None = None,
-    arguments: Sequence[str] | None = None,
     extra_channels: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The ``CreateTrainingJob`` request. Unset required fields become ``<name>`` placeholders.
 
-    By default the job runs ``badger train``; ``entrypoint``, ``arguments`` and ``extra_channels`` replace that command
-    and add input channels (see ``build_groot_job_request``).
+    ``entrypoint`` and ``arguments`` are the container command and ``extra_channels`` add input channels
+    (see ``build_groot_job_request``).
     """
     uris = job_s3_uris(config, job_name)
     spot = config.get("spot", {}) or {}
@@ -221,8 +187,8 @@ def build_training_job_request(
         "AlgorithmSpecification": {
             "TrainingImage": config.get("image_uri") or "<image_uri>",
             "TrainingInputMode": "File",
-            "ContainerEntrypoint": list(entrypoint) if entrypoint else ["bash", "-c", ENTRYPOINT_SCRIPT, "train"],
-            "ContainerArguments": list(arguments) if arguments is not None else build_train_args(config, job_name, extra_args),
+            "ContainerEntrypoint": list(entrypoint),
+            "ContainerArguments": list(arguments),
         },
         "InputDataConfig": [
             channel("dataset", _lookup(config, "s3.dataset_uri") or "<s3.dataset_uri>"),
@@ -249,7 +215,7 @@ def build_training_job_request(
 def build_groot_args(config: Mapping[str, Any], extra_args: Sequence[str] = ()) -> list[str]:
     """``groot_job`` arguments: the training config, W&B on or off, and any extra options."""
     training = config.get("training", {}) or {}
-    args = ["--config", str(training.get("config", "configs/training/vla/groot.yaml"))]
+    args = ["--config", str(training.get("config", "configs/models/groot_n1_5.yaml"))]
     if (config.get("wandb") or {}).get("enabled", False):
         args.append("--wandb")
     args += [str(arg) for arg in training.get("args", []) or []]
@@ -259,8 +225,8 @@ def build_groot_args(config: Mapping[str, Any], extra_args: Sequence[str] = ()) 
 
 def groot_input_files(config: Mapping[str, Any], root: str | Path) -> dict[str, Path]:
     """Local files of the ``inputs`` channel, by name in the channel: the episode subset and the advantage labels."""
-    training_config = Path(root) / str((config.get("training") or {}).get("config", "configs/training/vla/groot.yaml"))
-    data = yaml.safe_load(training_config.read_text(encoding="utf-8"))["data"]
+    training_config = Path(root) / str((config.get("training") or {}).get("config", "configs/models/groot_n1_5.yaml"))
+    data = read_config(training_config)["data"]
     return {GROOT_INPUT_FILES[key]: Path(root) / str(data[key]) for key in GROOT_INPUT_FILES}
 
 
@@ -290,7 +256,7 @@ SIM_ENTRYPOINT_SCRIPT = (
 
 def _sim_settings(config: Mapping[str, Any], root: str | Path) -> tuple[dict[str, Any], dict[str, Any]]:
     sim = dict(config.get("sim", {}) or {})
-    evaluation = yaml.safe_load((Path(root) / str(sim.get("config", "configs/evaluation/sim.yaml"))).read_text(encoding="utf-8"))
+    evaluation = read_config(Path(root) / str(sim.get("config", "configs/evaluation/sim.yaml")))
     return sim, evaluation
 
 

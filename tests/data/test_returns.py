@@ -11,17 +11,17 @@ from open_badger.data import (
     ReturnLabeledDataset,
     classes_to_returns,
     episode_returns,
+    excluded_episodes,
     load_episode_outcomes,
     open_lerobot_dataset,
     returns_to_classes,
 )
-from open_badger.data import outcomes as prepare_outcomes
 from open_badger.training.datasets import prepare_training_data
 from open_badger.training.loop import build_training_dataloader
 from open_badger.training.run import build_parser
 
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REAL_ROOT = REPO_ROOT / "datasets/molmoact2-droid-put-everything-in-box"
 CONFIG = ReturnConfig(num_bins=201, step_penalty=1.0, failure_penalty=600.0, max_episode_length=1200)
 VALUE_CONFIG = {"num_bins": 201, "step_penalty": 1.0, "failure_penalty": 600.0,
                 "max_episode_length": 1200}
@@ -78,7 +78,7 @@ def test_load_episode_outcomes_validates_format(tmp_path):
     (tmp_path / "bad.json").write_text(json.dumps({"episodes": {"0": {"success": "yes"}}}))
     with pytest.raises(ValueError, match="boolean"):
         load_episode_outcomes(tmp_path / "bad.json")
-    with pytest.raises(FileNotFoundError, match="prepare-outcomes"):
+    with pytest.raises(FileNotFoundError, match="convert-robocasa"):
         load_episode_outcomes(tmp_path / "missing.json")
 
 
@@ -126,30 +126,6 @@ def test_wrapper_requires_outcomes_and_a_big_enough_return_range(synthetic_data_
     assert resolved.config.max_episode_length == max(SYNTHETIC_EPISODE_LENGTHS)
 
 
-def test_prepare_outcomes_writes_the_episode_file(tmp_path, monkeypatch, capsys):
-    (tmp_path / "meta").mkdir()
-    (tmp_path / "meta/info.json").write_text(json.dumps({"total_episodes": 2}))
-    (tmp_path / "results.json").write_text(json.dumps({"tasks": {"env": {"episodes": [
-        {"episode": 0, "success": True}, {"episode": 1, "success": False}]}}}))
-    monkeypatch.setattr("sys.argv", ["prepare_outcomes.py", "--data-root", str(tmp_path)])
-
-    prepare_outcomes.main()
-
-    assert load_episode_outcomes(tmp_path / OUTCOMES_RELATIVE_PATH) == {0: True, 1: False}
-    assert "1/2 successful" in capsys.readouterr().out
-
-
-def test_prepare_outcomes_rejects_mismatched_episode_counts(tmp_path, monkeypatch):
-    (tmp_path / "meta").mkdir()
-    (tmp_path / "meta/info.json").write_text(json.dumps({"total_episodes": 3}))
-    (tmp_path / "results.json").write_text(json.dumps({"tasks": {"env": {"episodes": [
-        {"episode": 0, "success": True}]}}}))
-    monkeypatch.setattr("sys.argv", ["prepare_outcomes.py", "--data-root", str(tmp_path)])
-
-    with pytest.raises(SystemExit):
-        prepare_outcomes.main()
-
-
 def test_critic_job_config_builds_labeled_dataset_through_train_script(
     tmp_path, synthetic_lerobot_root
 ):
@@ -164,7 +140,7 @@ def test_critic_job_config_builds_labeled_dataset_through_train_script(
     }))
     job_yaml = tmp_path / "job.yaml"
     job_yaml.write_text(json.dumps({
-        "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml"),
+        "model": {"config": str(REPO_ROOT / "configs/models/resnet18_critic.yaml"),
                   "strategy": "head_only"},
         "data": {"config": str(data_yaml)},
     }))
@@ -174,7 +150,7 @@ def test_critic_job_config_builds_labeled_dataset_through_train_script(
     assert validation_sets == {}
 
     assert isinstance(dataset, ReturnLabeledDataset)
-    assert model_config["model"]["name"] == "recap_critic"
+    assert model_config["model"]["name"] == "resnet18_image_critic"
     assert model_config["finetuning"]["selected_strategy"] == "head_only"
     assert len(dataset) == metadata.total_frames == SYNTHETIC_EPISODE_LENGTHS[1]
     shipped = ReturnConfig.from_mapping(model_config["value"])
@@ -185,47 +161,17 @@ def test_critic_job_config_builds_labeled_dataset_through_train_script(
 def test_shipped_critic_configs_compose():
     from open_badger.config import load_training_config
 
-    model_config, data_config = load_training_config(
-        REPO_ROOT / "configs/training/critics/recap/qwen3.5-2b.yaml"
-    )
-
-    value = model_config["value"]
-    assert (value["num_bins"], value["failure_penalty"], value["max_episode_length"]) == (
-        201, 1200.0, 1200,
-    )
-    # Every failure frame is worse than every possible success frame.
-    assert -value["failure_penalty"] <= -(value["max_episode_length"] - 1)
-    assert data_config["sampling"]["action_horizon"] == 10
-    assert model_config["input"]["use_actions"] is True and model_config["input"]["use_state"] is True
-    assert len(data_config["features"]["image_keys"]) == 3
-    strategies = model_config["finetuning"]["strategies"]
-    assert model_config["finetuning"]["selected_strategy"] == "lora"
-    assert [strategies[n]["train_mode"] for n in ("lora", "full_finetune", "head_only")] == [
-        "lora", "full", "head",
-    ]
-    assert data_config["loader"]["batch_size"] == 32
-
-
-@pytest.mark.skipif(not (REAL_ROOT / "meta/episode_outcomes.json").is_file(),
-                    reason="DROID dataset or its outcomes file is not present.")
-def test_real_dataset_outcomes_match_episode_lengths_and_label_ranges():
-    from lerobot.datasets.lerobot_dataset import LeRobotDataset
-
-    from open_badger.data.returns import selected_episode_lengths
-
-    dataset = LeRobotDataset("local", root=REAL_ROOT)
-    spans = selected_episode_lengths(dataset)
-    results = json.loads((REAL_ROOT / "results.json").read_text())["tasks"]
-    episodes = next(iter(results.values()))["episodes"]
-    outcomes = load_episode_outcomes(REAL_ROOT / OUTCOMES_RELATIVE_PATH)
-
-    assert {e["episode"]: e["steps"] for e in episodes} == {e: n for e, (_, n) in spans.items()}
-    assert outcomes == {e["episode"]: e["success"] for e in episodes}
-    labeled = ReturnLabeledDataset(dataset, outcomes, VALUE_CONFIG)
-    assert labeled._classes.min() >= 0 and labeled._classes.max() <= 200
-    last_success = next(e for e, ok in outcomes.items() if ok)
-    start, length = spans[last_success]
-    assert labeled._classes[start + length - 1].item() == 0
+    for job, name in (("jepa_state_value", "latent_critic"), ("resnet18_state_value", "resnet18_image_critic")):
+        model_config, data_config = load_training_config(REPO_ROOT / f"configs/experiments/critic/{job}.yaml")
+        value = model_config["value"]
+        assert model_config["model"]["name"] == name
+        assert (value["num_bins"], value["failure_penalty"], value["max_episode_length"]) == (201, 1050.0, 1050)
+        # Every failure frame is worse than every possible success frame.
+        assert -value["failure_penalty"] <= -(value["max_episode_length"] - 1)
+        assert len(data_config["features"]["image_keys"]) == 3
+        assert data_config["source"]["root"] == "datasets/robocasa-atomic-17"
+        assert data_config["validation"]["split"] == "valid"
+        assert data_config["loader"]["batch_size"] == 64
 
 
 def test_stratified_split_holds_out_whole_episodes_of_each_outcome():
@@ -270,7 +216,7 @@ def prepare_with_validation(tmp_path, synthetic_lerobot_root, validation, episod
     data_yaml.write_text(json.dumps(data))
     job_yaml = tmp_path / "job.yaml"
     job_yaml.write_text(json.dumps({
-        "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml")},
+        "model": {"config": str(REPO_ROOT / "configs/models/resnet18_critic.yaml")},
         "data": {"config": str(data_yaml)},
     }))
     args = build_parser().parse_args(["--config", str(job_yaml)])
@@ -403,7 +349,7 @@ def test_validation_split_comes_from_the_outcomes_file(tmp_path, synthetic_lerob
     }
     (tmp_path / "data.yaml").write_text(json.dumps(data))
     (tmp_path / "job.yaml").write_text(json.dumps({
-        "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml")},
+        "model": {"config": str(REPO_ROOT / "configs/models/resnet18_critic.yaml")},
         "data": {"config": "unused.yaml"},
     }))
     args = build_parser().parse_args(
@@ -415,20 +361,6 @@ def test_validation_split_comes_from_the_outcomes_file(tmp_path, synthetic_lerob
     assert data_config["validation"]["resolved_episodes"] == {"failure": [1, 2]}
     assert set(validation_sets) == {"failure"}
     assert len(train_set) == 4 and train_set[3]["return_class"].item() == 0
-
-
-def test_robocasa_data_config_composes_with_every_critic_job():
-    from open_badger.config import load_training_config
-
-    for job in ("critics/recap/qwen3.5-2b", "critics/image/dinov2", "critics/image/vjepa2"):
-        model_config, data_config = load_training_config(
-            REPO_ROOT / f"configs/training/{job}.yaml",
-            data_config_path=REPO_ROOT / "configs/data/robocasa_frames.yaml",
-        )
-        assert data_config["source"]["root"] == "datasets/robocasa-atomic"
-        assert data_config["validation"]["split"] == "valid"
-        assert len(data_config["features"]["image_keys"]) == 3
-        assert model_config["value"]["max_episode_length"] >= 1050
 
 
 def prepare_with_source_filter(tmp_path, synthetic_lerobot_root, records, source_filter):
@@ -443,7 +375,7 @@ def prepare_with_source_filter(tmp_path, synthetic_lerobot_root, records, source
     }
     (tmp_path / "data.yaml").write_text(json.dumps(data))
     (tmp_path / "job.yaml").write_text(json.dumps({
-        "model": {"config": str(REPO_ROOT / "configs/models/vla/qwen3.5-2b.yaml")},
+        "model": {"config": str(REPO_ROOT / "configs/models/resnet18_critic.yaml")},
         "data": {"config": "unused.yaml"},
     }))
     args = build_parser().parse_args(
@@ -482,3 +414,42 @@ def test_source_filter_fails_on_unknown_provenance(tmp_path, synthetic_lerobot_r
     }
     with pytest.raises(ValueError, match="no known source and policy"):
         prepare_with_source_filter(tmp_path, synthetic_lerobot_root, records, SOURCE_FILTER)
+
+
+RECORDS = {
+    0: {"source": "human", "policy": "human"},
+    1: {"source": "rollout", "policy": "gr00tFMPretrainAll"},
+    2: {"source": "rollout", "policy": "gr00tMTPretrainHuman"},
+    3: {"source": "rollout", "policy": "pi05"},
+}
+FILTER = {"sources": ["rollout"], "policy_prefixes": ["gr00t"]}
+
+
+def test_removes_humans_and_other_policies():
+    assert excluded_episodes(RECORDS, FILTER, RECORDS) == {0, 3}
+    assert excluded_episodes(RECORDS, {"sources": ["rollout"]}, RECORDS) == {0}
+
+
+def test_no_filter_excludes_nothing():
+    assert excluded_episodes(RECORDS, None, RECORDS) == set()
+    assert excluded_episodes({}, {}, [1, 2]) == set()
+
+
+@pytest.mark.parametrize(
+    "record", [{}, {"source": "rollout"}, {"policy": "gr00t"}, {"source": "sim", "policy": "gr00t"}]
+)
+def test_unknown_provenance_raises(record):
+    with pytest.raises(ValueError, match="no known source and policy"):
+        excluded_episodes({**RECORDS, 4: record}, FILTER, RECORDS | {4: record})
+
+
+def test_episode_missing_from_records_raises():
+    with pytest.raises(ValueError, match="no known source and policy"):
+        excluded_episodes(RECORDS, FILTER, [1, 9])
+
+
+def test_rejects_empty_or_unknown_sources():
+    with pytest.raises(ValueError, match="at least one"):
+        excluded_episodes(RECORDS, {"policy_prefixes": ["gr00t"]}, RECORDS)
+    with pytest.raises(ValueError, match="unknown sources"):
+        excluded_episodes(RECORDS, {"sources": ["sim"]}, RECORDS)

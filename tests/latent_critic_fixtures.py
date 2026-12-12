@@ -6,8 +6,6 @@ import json
 
 import torch
 
-from open_badger.models import ModelRegistry
-
 CAMERAS, TOKENS, EMBED, HORIZON, HISTORY = 2, 4, 16, 3, 2
 
 def make_config(tmp_path, use_actions=True, **latent):
@@ -47,15 +45,3 @@ def make_batch(size=4, seed=0):
         "return": torch.tensor([0.0, -450.0, -900.0, -1800.0][:size]),
         "success": torch.tensor([True, True, False, False][:size]),
     }
-
-def factorized_config(tmp_path, *, failure_penalty=1200.0, outcome_weight=1.0, **latent):
-    config = make_config(tmp_path, **latent)
-    config["model"]["name"] = "factorized_latent_critic"
-    config["value"].update(
-        max_episode_length=1050, failure_penalty=failure_penalty, outcome_weight=outcome_weight
-    )
-    return config
-
-def make_critic(tmp_path, **options):
-    torch.manual_seed(0)
-    return ModelRegistry.build_from_config(factorized_config(tmp_path, **options))

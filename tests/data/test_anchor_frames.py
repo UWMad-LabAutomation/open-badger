@@ -1,5 +1,4 @@
 import pytest
-import torch
 
 from open_badger.data import AnchorFrameDataset, ReturnConfig, open_lerobot_dataset
 

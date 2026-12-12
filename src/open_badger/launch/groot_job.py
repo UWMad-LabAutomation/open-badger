@@ -28,6 +28,7 @@ from typing import Any, TextIO
 
 import yaml
 
+from open_badger.config import read_config
 from open_badger.launch.sagemaker import CHECKPOINT_DIR, DATASET_DIR, INPUTS_DIR, OUTPUT_DATA_DIR
 
 EXPERIMENTS = ("sl", "recap", "recap_plus")
@@ -197,7 +198,7 @@ def run_sequential(
 def build_parser() -> argparse.ArgumentParser:
     """Command-line options of the in-container job."""
     parser = argparse.ArgumentParser(prog="groot_job", description=__doc__.split("\n\n")[0])
-    parser.add_argument("--config", type=Path, default=Path("configs/training/vla/groot.yaml"))
+    parser.add_argument("--config", type=Path, default=Path("configs/models/groot_n1_5.yaml"))
     parser.add_argument("--modes", nargs="+", choices=EXPERIMENTS, default=list(EXPERIMENTS))
     parser.add_argument("--gpus", type=int, nargs="+", default=None, help="GPU index of each mode (default 0, 1, 2).")
     parser.add_argument("--sequential", action="store_true", help="Run the modes one after another on one GPU (--gpus gives it, default 0).")
@@ -214,7 +215,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Prepare the shared inputs, run the experiments in parallel and write ``groot_job.json``."""
     args = build_parser().parse_args(argv)
-    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    config = read_config(args.config)
     if args.sequential:
         gpus = args.gpus if args.gpus is not None else [0]
         if len(gpus) != 1:

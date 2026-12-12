@@ -1,4 +1,4 @@
-# Development image for Open Badger's initial model/PyTorch workflow.
+# Critic image: training, evaluation and analysis of the value critics (open-badger:dev).
 
 FROM nvidia/cuda:12.8.0-runtime-ubuntu24.04
 
@@ -31,22 +31,14 @@ RUN apt-get update \
 # Keep project packages out of Ubuntu's externally managed system Python.
 RUN python3 -m venv "$VIRTUAL_ENV"
 
-# Install the upstream LeRobot MolmoAct2 policy at a pinned commit. Open
-# Badger adapts to this policy; it does not duplicate its model implementation.
+# LeRobot at a pinned commit supplies the dataset reader (LeRobotDataset); Open Badger does not use its policies.
 RUN git clone https://github.com/allenai/lerobot.git "$LEROBOT_ROOT" \
     && git -C "$LEROBOT_ROOT" checkout "$LEROBOT_COMMIT"
 
 # Keep the upstream dependency layer independent from Open Badger source edits.
 RUN python3 -m pip install \
         --extra-index-url https://download.pytorch.org/whl/cu128 \
-        -e "$LEROBOT_ROOT[molmoact2,dataset]"
-
-# Fast Triton kernels for Qwen3.5's Gated DeltaNet (linear-attention) layers. Only the
-# kernel package `fla-core` is installed: `flash-linear-attention` itself would require
-# transformers>=5.6.2 and upgrade the pinned transformers. `causal-conv1d` is omitted
-# because it needs the CUDA toolkit (nvcc) to build; transformers falls back to PyTorch for
-# that small op, so its "fast path" warning still prints.
-RUN python3 -m pip install fla-core==0.6.1
+        -e "$LEROBOT_ROOT[dataset]"
 
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
@@ -57,7 +49,7 @@ COPY configs/ ./configs/
 RUN python3 -m pip install --upgrade pip setuptools \
     && python3 -m pip install \
         --extra-index-url https://download.pytorch.org/whl/cu128 \
-        -e ".[dev,training,model,data,lora,logging,analysis]"
+        -e ".[dev,training,model,data,logging,analysis]"
 
 # TorchCodec's FFmpeg 6 decoder needs the FFmpeg and shared Python libraries.
 RUN apt-get update \

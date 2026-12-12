@@ -1,6 +1,6 @@
 """Planning for sequential critic sweeps: nested episode subsets, task sets, budgets and job files.
 
-A sweep config (``configs/sweeps/*.yaml``) names a base training job, the settings every experiment
+A sweep config (``configs/experiments/critic/scaling.yaml``) names a base training job, the settings every experiment
 shares, and the experiments of each sweep. Planning reads only the episode outcomes file and the
 composed job config; it never touches the latent cache or a GPU. Each experiment resolves to a
 generated job YAML that the ordinary ``badger train`` runs, so subsets are expressed as
@@ -28,8 +28,8 @@ from typing import Any
 
 import yaml
 
-from open_badger.config import _deep_merge, load_training_config
-from open_badger.data.provenance import excluded_episodes
+from open_badger.config import _deep_merge, load_training_config, read_config
+from open_badger.data.returns import excluded_episodes
 from open_badger.data.returns import OUTCOMES_RELATIVE_PATH, load_episode_records
 
 DATASET_SIZE = "dataset_size"
@@ -181,7 +181,7 @@ class SweepPlan:
 
 def load_sweep_config(path: str | Path) -> dict[str, Any]:
     """Sweep settings from a YAML file."""
-    config = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    config = read_config(Path(path))
     if not isinstance(config, Mapping):
         raise ValueError(f"{path} must contain a mapping.")
     for key in ("name", "output_root", "base_job", "sweeps"):
@@ -213,7 +213,7 @@ class _Context:
         self.config = config
         self.repo_root = repo_root
         self.base_job_path = (repo_root / config["base_job"]).resolve()
-        self.base_job = yaml.safe_load(self.base_job_path.read_text(encoding="utf-8"))
+        self.base_job = read_config(self.base_job_path)
         self.seed = int(config.get("seed", 0))
         self.subset_seed = int(config.get("subset_seed", 0))
         shared = config.get("shared", {}) or {}

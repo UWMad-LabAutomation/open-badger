@@ -60,7 +60,7 @@ def make_repo(tmp_path: Path, per_task: int = 24) -> Path:
 
 
 def write_sweep(root: Path, **overrides) -> Path:
-    config = yaml.safe_load((REPO / "configs/sweeps/critic_scaling.yaml").read_text())
+    config = yaml.safe_load((REPO / "configs/experiments/critic/scaling.yaml").read_text())
     config["sweeps"]["B"]["core_tasks"] = CORE
     config["pause_seconds"] = 0
     config.update(overrides)
@@ -124,12 +124,30 @@ def test_splits_never_overlap_and_exclude_the_test_split(plan, tmp_path):
         assert not ((set(e.train_episodes) | set(e.validation_episodes)) & test)
 
 
-def test_source_filter_keeps_human_demonstrations_out_of_every_split(plan, tmp_path):
-    root = tmp_path / "repo"
+def human_episodes(root):
     episodes = json.loads((root / "datasets/robocasa-atomic-17/meta/episode_outcomes.json").read_text())["episodes"]
-    humans = {int(k) for k, r in episodes.items() if r["source"] == "human"}
+    return {int(k) for k, r in episodes.items() if r["source"] == "human"}
+
+
+def test_shipped_sweep_trains_on_human_demonstrations_too(plan, tmp_path):
+    humans = human_episodes(tmp_path / "repo")
     assert humans
-    for e in plan.experiments:
+    assert all(set(e.train_episodes) & humans for e in plan.experiments if e.sweep == "A" and e.id != "A_6p25")
+
+
+def test_source_filter_keeps_human_demonstrations_out_of_every_split(tmp_path):
+    root = make_repo(tmp_path)
+    jobs = root / "configs/experiments/critic"
+    job = yaml.safe_load((jobs / "jepa_action_conditioned.yaml").read_text())
+    job["data"]["overrides"]["source_filter"] = {"sources": ["rollout"], "policy_prefixes": ["gr00t"]}
+    (jobs / "filtered.yaml").write_text(yaml.safe_dump(job))
+    config = yaml.safe_load((REPO / "configs/experiments/critic/scaling.yaml").read_text())
+    config.update(base_job="configs/experiments/critic/filtered.yaml", pause_seconds=0)
+    config["sweeps"]["B"]["core_tasks"] = CORE
+    path = root / "sweep.yaml"
+    path.write_text(yaml.safe_dump(config))
+    humans = human_episodes(root)
+    for e in build_plan(path, root).experiments:
         assert not ((set(e.train_episodes) | set(e.validation_episodes)) & humans)
 
 
@@ -139,9 +157,9 @@ def test_task_diversity_sweep_fixes_episodes_and_the_core_validation_set(plan, t
     assert len({len(e.train_episodes) for e in experiments}) == 1
     assert len({tuple(e.validation_episodes) for e in experiments}) == 1
     assert all(set(CORE) <= set(e.tasks) for e in experiments)
-    # 24 episodes per task, 4 valid and 3 test leave 17 training episodes each, 13 of them rollouts: 3 core tasks give 39.
-    assert len(experiments[0].train_episodes) == 39
-    assert experiments[0].per_task_train_episodes == {t: 13 for t in sorted(CORE)}
+    # 24 episodes per task, 4 valid and 3 test leave 17 training episodes each (humans included): 3 core tasks give 51.
+    assert len(experiments[0].train_episodes) == 51
+    assert experiments[0].per_task_train_episodes == {t: 17 for t in sorted(CORE)}
     task_sets = [set(e.tasks) for e in experiments]
     assert all(a < b for a, b in zip(task_sets, task_sets[1:]))
     records = sweeps.load_episode_records(
@@ -156,7 +174,7 @@ def test_task_diversity_sweep_fixes_episodes_and_the_core_validation_set(plan, t
 
 def test_an_infeasible_episode_budget_is_rejected(tmp_path):
     root = make_repo(tmp_path)
-    config = yaml.safe_load((REPO / "configs/sweeps/critic_scaling.yaml").read_text())
+    config = yaml.safe_load((REPO / "configs/experiments/critic/scaling.yaml").read_text())
     config["sweeps"]["B"].update(core_tasks=CORE, episode_budget=52)
     config["pause_seconds"] = 0
     path = root / "sweep.yaml"
@@ -167,7 +185,7 @@ def test_an_infeasible_episode_budget_is_rejected(tmp_path):
 
 def test_require_block_guards_the_shared_configuration(tmp_path):
     root = make_repo(tmp_path)
-    config = yaml.safe_load((REPO / "configs/sweeps/critic_scaling.yaml").read_text())
+    config = yaml.safe_load((REPO / "configs/experiments/critic/scaling.yaml").read_text())
     config["sweeps"]["B"]["core_tasks"] = CORE
     config["require"]["value.failure_penalty"] = 600.0
     path = root / "sweep.yaml"
@@ -176,16 +194,12 @@ def test_require_block_guards_the_shared_configuration(tmp_path):
         build_plan(path, root)
 
 
-def test_generated_jobs_carry_the_shared_settings_and_scaled_schedule(plan):
+def test_generated_jobs_carry_the_scaled_schedule(plan):
     experiment = next(e for e in plan.experiments if e.id == "A_25")
     model, data = experiment.job["model"]["overrides"], experiment.job["data"]["overrides"]
-    assert model["value"] == {"failure_penalty": 1050.0, "max_episode_length": 1050, "num_bins": 201}
-    assert model["training"]["seed"] == 42 and model["training"]["epochs"] == 5
-    assert model["training"]["gradient_accumulation_steps"] == 2
-    assert model["training"]["checkpointing"]["best_metric"] == "val/expected_return_mae"
+    assert model["training"]["seed"] == 42
     assert model["finetuning"]["scheduler"]["warmup_steps"] == experiment.warmup_steps
     assert model["training"]["validation"]["every_steps"] == experiment.validation_every
-    assert data["loader"]["batch_size"] == 64
     assert data["source"]["episodes"] == sorted(set(experiment.train_episodes) | set(experiment.validation_episodes))
     assert data["validation"]["episodes"] == experiment.validation_episodes
     assert experiment.support_width == 2100.0
@@ -254,7 +268,7 @@ def test_failures_do_not_stop_the_sweep_and_resume_skips_completed_experiments(r
     launched = fake_training(monkeypatch, fail=["A_25"])
     assert sweep_runner.main(["--config", str(config), "--sweep", "A", "--no-wandb"]) == 1
     assert launched == ["A_6p25", "A_12p5", "A_25", "A_50", "A_100"]
-    output = root / "outputs/sweeps/critic_scaling"
+    output = root / "outputs/critic_scaling"
     states = {r["id"]: r["state"] for r in json.loads((output / "results.json").read_text())["experiments"]}
     assert states["A_25"] == "failed" and states["A_100"] == "completed" and states["B_t03"] == "pending"
     assert (output / "A_25/train.log").is_file() and (output / "manifests/A_25.json").is_file()
@@ -276,7 +290,7 @@ def test_single_experiment_run_and_consolidated_results(repo, monkeypatch):
     launched = fake_training(monkeypatch)
     assert sweep_runner.main(["--config", str(config), "--experiment", "B_t06", "--no-wandb"]) == 0
     assert launched == ["B_t06"]
-    output = root / "outputs/sweeps/critic_scaling"
+    output = root / "outputs/critic_scaling"
     rows = json.loads((output / "results.json").read_text())["experiments"]
     assert len(rows) == 10
     row = next(r for r in rows if r["id"] == "B_t06")
@@ -287,7 +301,7 @@ def test_single_experiment_run_and_consolidated_results(repo, monkeypatch):
     assert row["final_expected_bucket_error"] == pytest.approx(23.1)
     assert row["final_loss_q"] == 3.0 and row["final_loss_pred"] == 0.4
     assert row["optimizer_updates"] == row["planned_updates"]
-    assert row["train_episodes"] == 39 and row["train_anchors"] > 0 and row["validation_anchors"] > 0
+    assert row["train_episodes"] == 51 and row["train_anchors"] > 0 and row["validation_anchors"] > 0
     with (output / "results.csv").open() as handle:
         table = list(csv.DictReader(handle))
     assert len(table) == 10 and {r["id"] for r in table} >= {"A_6p25", "B_t17"}
@@ -305,15 +319,16 @@ def test_force_moves_earlier_state_aside(repo, monkeypatch):
     assert sweep_runner.main(args) == 0
     assert sweep_runner.main(args) == 0 and launched == ["A_12p5"]  # completed: skipped
     assert sweep_runner.main([*args, "--force"]) == 0 and launched == ["A_12p5", "A_12p5"]
-    assert list((root / "outputs/sweeps/critic_scaling/_superseded").iterdir())
+    assert list((root / "outputs/critic_scaling/_superseded").iterdir())
 
 
 def test_shipped_sweep_config_matches_the_requested_setup():
-    config = yaml.safe_load((REPO / "configs/sweeps/critic_scaling.yaml").read_text())
+    config = yaml.safe_load((REPO / "configs/experiments/critic/scaling.yaml").read_text())
     fractions = [e["fraction"] for e in config["sweeps"]["A"]["experiments"]]
     counts = [e["num_tasks"] for e in config["sweeps"]["B"]["experiments"]]
     assert fractions == [0.0625, 0.125, 0.25, 0.5, 1.0] and counts == [3, 6, 9, 12, 17]
     assert len(config["sweeps"]["B"]["core_tasks"]) == 3
-    assert config["shared"]["model"]["value"]["failure_penalty"] == 1050.0
-    assert config["shared"]["data"]["loader"]["batch_size"] == 64
-    assert config["shared"]["model"]["training"]["gradient_accumulation_steps"] == 2
+    assert config["base_job"] == "configs/experiments/critic/jepa_action_conditioned.yaml"
+    assert config["require"]["value.failure_penalty"] == 1050.0
+    assert config["require"]["data.loader.batch_size"] == 64
+    assert config["require"]["training.gradient_accumulation_steps"] == 2

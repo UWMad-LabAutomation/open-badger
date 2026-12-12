@@ -10,7 +10,7 @@ EVAL = {
     "rollout": {"workers": 4},
     "policies": {"pretrain_all": {"checkpoint": None}, "sl": {"checkpoint": "s3://b/ob/jobs/g/checkpoints/sl/checkpoint-500"}},
     "output_dir": "outputs/sim",
-    "training_config": "configs/training/vla/groot.yaml",
+    "training_config": "configs/models/groot_n1_5.yaml",
 }
 
 

@@ -19,14 +19,12 @@ from open_badger.analysis.advantages.nstep import (
     NO_ONSET,
     TERMINAL_EXACT,
     TERMINAL_SHORT,
-    ChunkPool,
     anchor_count,
     chunk_phase,
     nstep_advantages,
     phase_weights,
 )
 from open_badger.analysis.advantages.report import memorization_table, separation_table
-from open_badger.evaluation.metrics import n_step_advantage
 from open_badger.training.sweeps import labeled_length
 
 STRIDE, STEP, PENALTY = 16, 1.0, 1050.0
@@ -82,11 +80,50 @@ def test_short_terminal_chunk_is_full_return_minus_value():
     assert np.isnan(out["predicted_future_value"][3])
 
 
-def test_agrees_with_existing_n_step_advantage():
+def reference_n_step_advantage(
+    *,
+    episode: np.ndarray,
+    frame: np.ndarray,
+    length: np.ndarray,
+    success: np.ndarray,
+    returns: np.ndarray,
+    values: np.ndarray,
+    n: int,
+    anchor_stride: int,
+    step_penalty: float,
+    failure_penalty: float,
+) -> np.ndarray:
+    """``A = sum of the next n rewards + V(s_{t+n}) - V(s_t)`` over anchor frames.
+
+    Each step costs ``step_penalty`` and a failed episode's last labeled frame is worth
+    ``-failure_penalty``. If the episode ends inside the window the advantage is the full Monte
+    Carlo return minus ``V(s_t)``. If ``t + n`` is exactly the last frame the bootstrap is that
+    frame's known value, never a prediction. Otherwise ``V`` comes from the anchor at ``t + n``,
+    so ``n`` must be a multiple of ``anchor_stride``.
+    """
+    if n < 1 or n % anchor_stride:
+        raise ValueError(f"n must be a positive multiple of the anchor stride {anchor_stride}.")
+    episode, frame, length = (np.asarray(a, dtype=np.int64) for a in (episode, frame, length))
+    returns, values = np.asarray(returns, np.float64), np.asarray(values, np.float64)
+    failed = ~np.asarray(success, dtype=bool)
+    index = {(int(e), int(t)): i for i, (e, t) in enumerate(zip(episode, frame))}
+    advantage = np.empty(len(frame), dtype=np.float64)
+    for i in range(len(frame)):
+        last, target = int(length[i]) - 1, int(frame[i]) + n
+        if target > last:
+            advantage[i] = returns[i] - values[i]
+        elif target == last:
+            advantage[i] = -n * step_penalty - failure_penalty * failed[i] - values[i]
+        else:
+            advantage[i] = -n * step_penalty + values[index[(int(episode[i]), target)]] - values[i]
+    return advantage
+
+
+def test_agrees_with_an_independent_reference_implementation():
     table = episode_table([100, 65, 60, 33, 200], [True, False, False, True, True], seed=3)
     out = run(table)
     returns = out["monte_carlo_return"]
-    reference = n_step_advantage(
+    reference = reference_n_step_advantage(
         episode=table["episode"], frame=table["frame"], length=table["length"], success=table["success"],
         returns=returns, values=table["value"], n=16, anchor_stride=STRIDE, step_penalty=STEP, failure_penalty=PENALTY,
     )
@@ -133,31 +170,11 @@ def test_labeled_length_and_anchor_count():
     assert anchor_count(65, 16) == 5 and anchor_count(64, 16) == 4
 
 
-def test_pool_samples_same_task_other_episode_and_matches_frames():
-    tasks = np.repeat([0, 1], 12)
-    episodes = np.tile(np.repeat([0, 1, 2], 4), 2) + np.repeat([0, 10], 12)
-    frames = np.tile([0, 16, 32, 48], 6)
-    pool = ChunkPool(tasks, episodes, frames, seed=1)
-    for _ in range(20):
-        picks = pool.any_frame([0, 1], [0, 10])
-        assert tasks[picks].tolist() == [0, 1] and episodes[picks[0]] != 0 and episodes[picks[1]] != 10
-        matched = pool.frame_matched([0, 1], [32, 16], [1, 11])
-        assert tasks[matched].tolist() == [0, 1]
-        assert frames[matched].tolist() == [32, 16]
-        assert episodes[matched[0]] != 1 and episodes[matched[1]] != 11
-
-
-def test_frame_matched_falls_back_to_nearest_frame():
-    pool = ChunkPool(np.zeros(4, int), np.array([0, 1, 1, 1]), np.array([0, 0, 16, 32]), seed=0)
-    assert pool.frame_matched([0], [48], [0]).tolist() == [3]
-    assert pool.frame_matched([0], [16], [1]).tolist() == [0]  # only episode 0 is allowed
-
-
 TASKS = ["A", "B"]
 CONFIG = {
     "advantage": {"n_step": 16, "near_zero": 10.5},
     "chunk_weights": {"before": 0.25, "crossing": 1.0, "after": 1.0, "no_onset": 1.0},
-    "critics": {"v": {"kind": "state"}, "q": {"kind": "q"}},
+    "critics": {"v": {}},
 }
 
 
@@ -172,7 +189,7 @@ def settings():
         2: record("B", "human", True, 50, first=40, split="valid"),
         3: record("B", "rollout", False, 33),
     }
-    return {"records": records, "test": {3}, "stride": 16, "horizon": 16, "tasks": TASKS, "onsets": {"A": 32},
+    return {"records": records, "episodes": None, "test": {3}, "stride": 16, "horizon": 16, "tasks": TASKS, "onsets": {"A": 32},
             "step_penalty": 1.0, "failure_penalty": 1050.0}
 
 
@@ -202,15 +219,12 @@ def predictions():
     arrays = {"episode": episode, "frame": frame, "length": length, "task": task, "success": success}
     P = {k: np.array(v) for k, v in arrays.items()}
     P["v__value"] = np.array(value, dtype=np.float32)
-    P["q__value_frame"], P["q__value_any"] = P["v__value"] + 5, P["v__value"] - 5
-    P["q__value_frame_std"] = P["q__value_any_std"] = np.full(len(frame), 2.0)
-    P["q__q"] = P["v__value"] + 1
     return P
 
 
 def test_label_frame_columns_and_phases():
     sources = {s["name"]: s for s in value_sources(CONFIG)}
-    assert set(sources) == {"v", "q_frame", "q_any"}
+    assert set(sources) == {"v"}
     df = label_frame(predictions(), sources["v"], "valid", settings(), CONFIG)
     assert np.abs(df.advantage).max() < 1e-4  # a value equal to the return gives no advantage anywhere
     first = df[df.episode == 0].set_index("anchor_frame")

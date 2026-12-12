@@ -1,4 +1,4 @@
-"""Temporal evolution of outcome divergence, family-wise error control and token selection."""
+"""Temporal evolution of outcome divergence and family-wise error control."""
 
 from __future__ import annotations
 
@@ -16,27 +16,20 @@ STAT_FAMILIES = ("rel_div", "auroc", "knn_auroc")
 
 @dataclass(frozen=True)
 class TemporalConfig:
-    """Family-wise error rate, sustained-run length, smoothing and selection settings of the temporal tables."""
+    """Family-wise error rate, sustained-run length, smoothing settings of the temporal tables."""
     alpha: float = 0.05
     sustained_steps: int = 3
     min_frame: int = 16
-    selection_top: int = 64
-    selection_split: int = 0
-    selection_null_sets: int = 2000
     smooth_window: int = 3
 
     @classmethod
     def from_mapping(cls, config: Mapping[str, Any]) -> TemporalConfig:
-        """Settings from the ``temporal``, ``selection`` and ``plots`` blocks."""
+        """Settings from the ``temporal`` and ``plots`` blocks."""
         t = config.get("temporal", {}) or {}
-        s = config.get("selection", {}) or {}
         return cls(
             alpha=float(t.get("alpha", cls.alpha)),
             sustained_steps=int(t.get("sustained_steps", cls.sustained_steps)),
             min_frame=int(t.get("min_frame", cls.min_frame)),
-            selection_top=int(s.get("top_tokens", cls.selection_top)),
-            selection_split=int(s.get("split", cls.selection_split)),
-            selection_null_sets=int(s.get("null_sets", cls.selection_null_sets)),
             smooth_window=int((config.get("plots", {}) or {}).get("smooth_window", cls.smooth_window)),
         )
 
@@ -170,50 +163,6 @@ def _spearman(a: np.ndarray, b: np.ndarray) -> float:
     ra = pd.Series(a[ok]).rank().to_numpy()
     rb = pd.Series(b[ok]).rank().to_numpy()
     return float(np.corrcoef(ra, rb)[0, 1])
-
-
-def select_informative(
-    half_auroc: np.ndarray, frames: np.ndarray, eligible: np.ndarray, split: int, config: TemporalConfig, seed: int
-) -> dict[str, Any]:
-    """Pick tokens on half A of ``split`` and test them on the disjoint half B (and the reverse).
-
-    ``half_auroc`` is ``[T, 2R, K]``. A token's score is its mean AUROC excess over 0.5 across
-    eligible timesteps; its sign (failure-like vs success-like) is fixed by the selecting half. The
-    held-out score is compared with that of equally many random tokens given the same treatment.
-    """
-    usable = eligible & (frames >= config.min_frame)
-    rng = np.random.default_rng(seed)
-    result: dict[str, Any] = {"split": split, "top_tokens": config.selection_top}
-    scores = {}
-    for name, (sel, held) in {"A_to_B": (2 * split, 2 * split + 1), "B_to_A": (2 * split + 1, 2 * split)}.items():
-        a = np.nanmean(half_auroc[usable, sel, :] - 0.5, axis=0)
-        b = np.nanmean(half_auroc[usable, held, :] - 0.5, axis=0)
-        sign = np.where(a >= 0, 1.0, -1.0)
-        k = min(config.selection_top, int(np.isfinite(a).sum()))
-        chosen = np.argsort(-np.abs(np.nan_to_num(a, nan=0.0)))[:k]
-        selected_held = float(np.mean(sign[chosen] * b[chosen]))
-        pool = np.flatnonzero(np.isfinite(a) & np.isfinite(b))
-        random_scores = np.array(
-            [np.mean(sign[s] * b[s]) for s in (rng.choice(pool, size=k, replace=False) for _ in range(config.selection_null_sets))]
-        ) if len(pool) >= k > 0 else np.array([np.nan])
-        result[name] = {
-            "selection_score": float(np.mean(np.abs(a[chosen]))) if k else float("nan"),
-            "held_out_score": selected_held,
-            "random_tokens_held_out_mean": float(np.nanmean(random_scores)),
-            "random_tokens_held_out_p95": float(np.nanpercentile(random_scores, 95)),
-            "held_out_percentile_among_random": float((random_scores < selected_held).mean()),
-            "rank_correlation_all_tokens": _spearman(a, b),
-            "sign_agreement_selected": float(np.mean(np.sign(a[chosen]) == np.sign(b[chosen]))) if k else float("nan"),
-        }
-        scores[name] = (a, chosen)
-    a, chosen = scores["A_to_B"]
-    weights = np.zeros_like(a)
-    sign = np.where(a >= 0, 1.0, -1.0)
-    weights[chosen] = np.abs(a[chosen])
-    result["weights"] = weights / weights.sum() if weights.sum() > 0 else weights
-    result["tokens"] = chosen.tolist()
-    result["direction"] = sign[chosen].tolist()
-    return result
 
 
 def pair_scale(d: np.ndarray) -> float:

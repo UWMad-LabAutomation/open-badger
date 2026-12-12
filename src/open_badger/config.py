@@ -1,4 +1,9 @@
-"""Composition of job, model and data YAML configs into the mappings models and datasets are built from."""
+"""Composition of job, model and data YAML configs into the mappings models and datasets are built from.
+
+Every YAML config may start with ``extends: <path>`` (or a list of paths, merged in order): the file is then an override of
+that master, deep-merged over it. Paths are relative to the file that names them. Mappings merge key by key; any other
+value, a list included, replaces the master's.
+"""
 
 from __future__ import annotations
 
@@ -34,16 +39,13 @@ def load_training_config(
         if data_config_path
         else (job_path.parent / str(data_section["config"])).resolve()
     )
-    model_config = _select_model_variant(
-        _read_yaml_mapping(model_path), model_section.get("variant"), model_path
-    )
-    model_config = _apply_overrides(model_config, model_section.get("overrides"), "model")
+    model_config = _apply_overrides(_read_yaml_mapping(model_path), model_section.get("overrides"), "model")
     data_config = _apply_overrides(
         _read_yaml_mapping(data_path), data_section.get("overrides"), "data"
     )
 
     finetuning = dict(model_config.get("finetuning", {}) or {})
-    selected_strategy = strategy or str(model_section.get("strategy", "lora"))
+    selected_strategy = strategy or str(model_section.get("strategy", "full_finetune"))
     strategies = finetuning.get("strategies", {}) or {}
     if selected_strategy not in strategies:
         available = ", ".join(sorted(str(strat) for strat in strategies)) or "none"
@@ -51,7 +53,6 @@ def load_training_config(
             f"Unknown fine-tuning strategy {selected_strategy!r}; available strategies: {available}."
         )
     finetuning["selected_strategy"] = selected_strategy
-    finetuning["action_expert_only"] = bool(finetuning.get("action_expert_only", False))
     model_config["finetuning"] = finetuning
     job_training = job_config.get("training", {}) or {}
     if not isinstance(job_training, Mapping):
@@ -91,27 +92,26 @@ def _apply_overrides(config: dict[str, Any], overrides: Any, section: str) -> di
         raise TypeError(f"Training config's {section}.overrides must be a mapping.")
     return _deep_merge(config, overrides)
 
-def _select_model_variant(
-    model_config: dict[str, Any], variant: str | None, path: Path
-) -> dict[str, Any]:
-    """Resolve a model YAML's ``variants`` section: shared settings merged with the chosen variant."""
-    variants = model_config.pop("variants", None)
-    if variants is None:
-        if variant is not None:
-            raise ValueError(f"{path.name} defines no variants, but model.variant is {variant!r}.")
-        return model_config
-    if not isinstance(variants, Mapping):
-        raise TypeError(f"The variants section of {path.name} must be a mapping.")
-    if variant not in variants:
-        available = ", ".join(sorted(str(name) for name in variants))
-        raise ValueError(f"{path.name} needs model.variant to be one of: {available}.")
-    return _deep_merge(model_config, variants[variant])
-
-def _read_yaml_mapping(path: Path) -> dict[str, Any]:
+def read_config(path: str | Path, _chain: tuple[Path, ...] = ()) -> dict[str, Any]:
+    """Load a YAML mapping, resolving ``extends`` masters (see the module docstring)."""
+    path = Path(path).expanduser().resolve()
+    if path in _chain:
+        raise ValueError(f"Configuration files extend each other in a cycle: {' -> '.join(map(str, (*_chain, path)))}")
     try:
         loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"Configuration file does not exist: {path}") from exc
     if not isinstance(loaded, dict):
         raise TypeError(f"Configuration file must contain a YAML mapping: {path}")
-    return loaded
+    masters = loaded.pop("extends", None)
+    if masters is None:
+        return loaded
+    if isinstance(masters, (str, Path)):
+        masters = [masters]
+    merged: dict[str, Any] = {}
+    for master in masters:
+        merged = _deep_merge(merged, read_config(path.parent / str(master), (*_chain, path)))
+    return _deep_merge(merged, loaded)
+
+def _read_yaml_mapping(path: Path) -> dict[str, Any]:
+    return read_config(path)

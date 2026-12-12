@@ -6,6 +6,9 @@ terminal ``failure_penalty``, so the return from frame ``t`` of an episode with
 (undiscounted). Returns are discretized into ``num_bins`` uniform classes over
 ``[-(max_episode_length * step_penalty + failure_penalty), 0]``; class 0 is the
 best return (0) and class ``num_bins - 1`` the worst.
+
+The episode provenance filter at the end of the module keeps only episodes from the allowed sources and policies of a
+``source_filter`` block.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from typing import Any
 
 import torch
 from torch.utils.data import Dataset
+
 
 OUTCOMES_RELATIVE_PATH = Path("meta") / "episode_outcomes.json"
 
@@ -84,29 +88,6 @@ def episode_returns(length: int, success: bool, config: ReturnConfig) -> torch.T
     return returns.to(torch.float32)
 
 
-def ground_truth_return(
-    steps_remaining: Any, success: Any, failure_penalty: float, step_penalty: float = 1.0
-) -> torch.Tensor:
-    """Return implied by the steps left in the episode for any failure penalty."""
-    steps = torch.as_tensor(steps_remaining, dtype=torch.float64)
-    failed = ~torch.as_tensor(success, dtype=torch.bool)
-    return (-step_penalty * steps - failure_penalty * failed).to(torch.float32)
-
-
-def reconstruct_return(
-    duration_return: Any, failure_probability: Any, failure_penalty: float, *, hard: bool = False
-) -> torch.Tensor:
-    """``Q = E[-step_penalty * remaining steps] - C * P(failure)``, or with ``P >= 0.5`` when ``hard``.
-
-    ``duration_return`` is the expectation of the (non-positive) duration return, so the penalty
-    only enters here and never touches a model's targets or weights.
-    """
-    duration = torch.as_tensor(duration_return)
-    probability = torch.as_tensor(failure_probability, device=duration.device).to(duration.dtype)
-    penalized = (probability >= 0.5).to(duration.dtype) if hard else probability
-    return duration - failure_penalty * penalized
-
-
 def returns_to_classes(returns: Any, config: ReturnConfig) -> torch.Tensor:
     """Map returns to bin indices in ``[0, num_bins - 1]`` (0 = return of zero)."""
     values = torch.as_tensor(returns, dtype=torch.float64)
@@ -129,8 +110,8 @@ def load_episode_outcomes(path: str | Path) -> dict[int, bool]:
         document = json.loads(outcomes_path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise FileNotFoundError(
-            f"Episode outcomes file not found: {outcomes_path}. Create it with "
-            "badger prepare-outcomes."
+            f"Episode outcomes file not found: {outcomes_path}. "
+            "badger convert-robocasa writes it."
         ) from exc
     episodes = document.get("episodes") if isinstance(document, Mapping) else None
     if not isinstance(episodes, Mapping):
@@ -292,3 +273,48 @@ class ReturnLabeledDataset(Dataset):
         item["return"] = self._returns[frame]
         item["return_class"] = self._classes[frame]
         return item
+
+
+KNOWN_SOURCES = ("human", "rollout")
+
+
+def excluded_episodes(
+    records: Mapping[int, Mapping[str, Any]],
+    source_filter: Mapping[str, Any] | None,
+    episodes: Iterable[int],
+) -> set[int]:
+    """Episodes of ``episodes`` that the filter removes (empty when no filter is configured)."""
+    if not source_filter:
+        return set()
+    allowed = [str(s) for s in source_filter.get("sources") or []]
+    if not allowed:
+        raise ValueError("data.source_filter.sources must list at least one allowed source.")
+    unknown_allowed = sorted(set(allowed) - set(KNOWN_SOURCES))
+    if unknown_allowed:
+        raise ValueError(f"data.source_filter.sources has unknown sources {unknown_allowed}.")
+    prefixes = tuple(str(p) for p in source_filter.get("policy_prefixes") or ())
+    unknown, excluded = [], set()
+    for episode in sorted(set(int(e) for e in episodes)):
+        record = records.get(episode) or {}
+        source, policy = record.get("source"), record.get("policy")
+        if source not in KNOWN_SOURCES or not policy:
+            unknown.append(episode)
+        elif source not in allowed or (prefixes and not str(policy).startswith(prefixes)):
+            excluded.add(episode)
+    if unknown:
+        raise ValueError(
+            f"{len(unknown)} episodes have no known source and policy in the outcomes file "
+            f"(first: {unknown[:10]}); data.source_filter refuses to guess their provenance."
+        )
+    return excluded
+
+
+def episode_sources(records: Mapping[int, Mapping[str, Any]], episodes: Iterable[int]) -> dict[int, str]:
+    """The ``source`` (``human`` or ``rollout``) of every episode; an unknown or missing source raises."""
+    sources: dict[int, str] = {}
+    for episode in sorted(set(int(e) for e in episodes)):
+        source = (records.get(episode) or {}).get("source")
+        if source not in KNOWN_SOURCES:
+            raise ValueError(f"Episode {episode} has no known source ({source!r}); refusing to guess.")
+        sources[episode] = source
+    return sources

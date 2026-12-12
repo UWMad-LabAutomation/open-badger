@@ -1,4 +1,4 @@
-"""Image-encoder value critics (DINOv2, V-JEPA 2.1) with tiny stand-in encoders on CPU."""
+"""Image-encoder value critics (the base of the ResNet-18 baseline) and the V-JEPA loader, with tiny stand-in encoders on CPU."""
 
 from __future__ import annotations
 
@@ -11,13 +11,12 @@ import pytest
 import torch
 from torch import nn
 
-from open_badger.config import load_training_config
+from open_badger.config import load_training_config, read_config
 from open_badger.models import (
-    DINOv2ImageCritic,
     ImageCritic,
     ModelRegistry,
+    ResNet18ImageCritic,
     ValueCritic,
-    VJEPAImageCritic,
     vjepa,
 )
 
@@ -84,9 +83,8 @@ def batch(size=3, dtype=torch.float32, height=8, width=6):
 
 
 def test_critics_are_registered_value_critics():
-    assert ModelRegistry.get("dinov2_image_critic") is DINOv2ImageCritic
-    assert ModelRegistry.get("vjepa_image_critic") is VJEPAImageCritic
-    assert issubclass(DINOv2ImageCritic, ValueCritic) and issubclass(VJEPAImageCritic, ValueCritic)
+    assert ModelRegistry.get("resnet18_image_critic") is ResNet18ImageCritic
+    assert issubclass(ResNet18ImageCritic, ImageCritic) and issubclass(ImageCritic, ValueCritic)
 
 
 def test_preprocess_stacks_resizes_and_normalizes_cameras():
@@ -181,56 +179,6 @@ def test_malformed_inputs_are_rejected():
         model({"pixel_values": torch.rand(2, 1, 3, 8, 6)})
 
 
-def test_dinov2_critic_pools_cls_and_mean_patch_tokens(monkeypatch):
-    from transformers import Dinov2Config, Dinov2Model
-
-    tiny = Dinov2Model(
-        Dinov2Config(
-            hidden_size=16, num_hidden_layers=1, num_attention_heads=2,
-            intermediate_size=32, image_size=28, patch_size=14,
-        )
-    )
-    monkeypatch.setattr(Dinov2Model, "from_pretrained", classmethod(lambda cls, *a, **k: tiny))
-    settings = config(model={"name": "dinov2_image_critic", "checkpoint": {"repo_id": "facebook/dinov2-small"}})
-    settings["input"] = {"image_size": [28, 28]}
-    model = DINOv2ImageCritic(settings)
-    pixels = torch.randn(2, 3, 28, 28)
-
-    features = model.encode(pixels)
-    hidden = tiny(pixel_values=pixels).last_hidden_state
-
-    assert features.shape == (2, 32)
-    assert torch.allclose(features, torch.cat([hidden[:, 0], hidden[:, 1:].mean(1)], dim=-1))
-    assert model.value_head.in_features == len(KEYS) * 32
-    assert model(model.preprocess_batch(batch(height=28, width=28)))["logits"].shape == (3, NUM_BINS)
-
-
-class FakeClipEncoder(nn.Module):
-    embed_dim = 6
-
-    def __init__(self):
-        super().__init__()
-        self.proj = nn.Linear(3, 6)
-
-    def forward(self, clip):  # [N, 3, 1, H, W]
-        assert clip.ndim == 5 and clip.shape[2] == 1
-        return self.proj(clip.flatten(2).transpose(1, 2))
-
-
-def test_vjepa_critic_feeds_one_frame_clips_and_mean_pools_patch_tokens(monkeypatch):
-    encoder = FakeClipEncoder()
-    monkeypatch.setattr(vjepa, "load_vjepa2_1_encoder", lambda checkpoint: encoder)
-    settings = config(model={"name": "vjepa_image_critic", "checkpoint": {"revision": "abc"}})
-    model = VJEPAImageCritic(settings)
-    pixels = torch.randn(4, 3, 8, 6)
-
-    features = model.encode(pixels)
-
-    assert torch.allclose(features, encoder(pixels.unsqueeze(2)).mean(dim=1))
-    assert model.value_head.in_features == len(KEYS) * 6
-    assert model(model.preprocess_batch(batch()))["logits"].shape == (3, NUM_BINS)
-
-
 @pytest.fixture
 def fake_vjepa_repo(tmp_path, monkeypatch):
     code = tmp_path / "code"
@@ -301,20 +249,14 @@ def test_vjepa_source_is_downloaded_once_and_unpacked_without_the_top_directory(
     assert calls == ["https://github.com/facebookresearch/vjepa2/archive/abc123.tar.gz"]
 
 
-@pytest.mark.parametrize(
-    ("job", "name"),
-    [("critics/image/dinov2.yaml", "dinov2_image_critic"),
-     ("critics/image/vjepa2.yaml", "vjepa_image_critic")],
-)
 @pytest.mark.parametrize("strategy", ["head_only", "full_finetune"])
-def test_training_configs_compose_for_both_strategies(job, name, strategy):
-    model_config, data_config = load_training_config(REPO / "configs" / "training" / job, strategy=strategy)
+def test_resnet_job_composes_for_both_strategies(strategy):
+    model_config, data_config = load_training_config(REPO / "configs/experiments/critic/resnet18_state_value.yaml", strategy=strategy)
 
-    assert model_config["model"]["name"] == name
+    assert model_config["model"]["name"] == "resnet18_image_critic"
     assert model_config["finetuning"]["selected_strategy"] == strategy
-    assert model_config["value"]["max_episode_length"] == 1200 and model_config["value"]["num_bins"] == 201
+    assert model_config["value"]["max_episode_length"] == 1050 and model_config["value"]["num_bins"] == 201
     assert data_config["features"]["image_keys"]
-    assert ModelRegistry.get(name)
 
 
 def test_training_loop_validation_and_schedule_work_with_an_encoder_critic():
@@ -436,9 +378,5 @@ def test_hidden_dim_must_be_positive(hidden):
         TinyCritic(mlp_config(hidden=hidden))
 
 
-def test_shipped_critic_configs_use_a_512_wide_hidden_head():
-    import yaml
-
-    for folder, name in (("vla", "qwen3.5-2b"), ("critics", "dinov2-small"), ("critics", "vjepa2.1-vitb")):
-        loaded = yaml.safe_load((REPO / "configs" / "models" / folder / f"{name}.yaml").read_text())
-        assert loaded["value"]["head_hidden_dim"] == 512
+def test_shipped_latent_critic_config_uses_a_512_wide_hidden_head():
+    assert read_config(REPO / "configs/models/latent_critic.yaml")["value"]["head_hidden_dim"] == 512

@@ -19,7 +19,6 @@ import numpy as np
 import torch
 
 from open_badger.analysis.common import TaskPlan
-from open_badger.analysis.divergence.channels import AnalysisOptions, ChannelAnalyzer
 from open_badger.data.latents import LatentCache
 
 
@@ -166,69 +165,6 @@ def load_token_stack(cache: LatentCache, plan: TaskPlan, frame: int, pool: Threa
 
 
 # ---- per-timestep driver ----------------------------------------------------------------------
-
-
-def analyze_visual_timestep(
-    stack: torch.Tensor,
-    geometry: TokenGeometry,
-    success: np.ndarray,
-    keys: torch.Tensor,
-    options: AnalysisOptions,
-    device: torch.device,
-    *,
-    scenes: np.ndarray | None,
-    halves: np.ndarray | None,
-    seed: int,
-    method: str,
-    verify_samples: int,
-    max_relative_error: float,
-    timings: dict[str, float] | None = None,
-) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
-    """Statistics of every token of one task at one timestep, plus the aggregate distance matrices.
-
-    Returns ``(arrays, info)``: ``arrays`` holds the per-token statistics and the float32 matrices
-    ``D_all`` (mean over all tokens, i.e. the full-representation distance) and ``D_groups``
-    (mean over each camera x tubelet group); ``info`` the verification error and the method used.
-    """
-    import time
-
-    x = stack.to(device)
-    n, k_total, _ = x.shape
-    analyzer = ChannelAnalyzer(
-        success, keys, options, device, scenes=scenes, halves=halves, seed=seed, channels=k_total
-    )
-    groups = torch.as_tensor(geometry.group_ids(), device=device)
-    group_count = len(geometry.cameras) * geometry.temporal
-    sums = torch.zeros(group_count, n, n, dtype=torch.float64, device=device)
-    generator = torch.Generator().manual_seed(seed)
-    worst = 0.0
-    for t0 in range(0, k_total, options.token_chunk):
-        sl = slice(t0, min(t0 + options.token_chunk, k_total))
-        started = time.monotonic()
-        d = token_distances(x, sl, method=method)
-        error = verification_error(x, sl, d, verify_samples, generator)
-        if error > max_relative_error and method == "cdist":
-            d = token_distances(x, sl, method="tiled")
-            error = verification_error(x, sl, d, verify_samples, generator)
-            method = "tiled"
-        if error > max_relative_error:
-            raise RuntimeError(
-                f"Token distances differ from a float64 recomputation by {error:.2e} (relative), above "
-                f"distance.max_relative_error={max_relative_error:g}."
-            )
-        worst = max(worst, error)
-        sums.index_add_(0, groups[sl], d.double())
-        if timings is not None:
-            timings["distances"] = timings.get("distances", 0.0) + time.monotonic() - started
-        started = time.monotonic()
-        analyzer.process(d, sl)
-        if timings is not None:
-            timings["statistics"] = timings.get("statistics", 0.0) + time.monotonic() - started
-    arrays = analyzer.finish()
-    per_group = torch.bincount(groups.cpu(), minlength=group_count).to(device, torch.float64)
-    arrays["D_groups"] = (sums / per_group[:, None, None]).float().cpu().numpy()
-    arrays["D_all"] = (sums.sum(0) / k_total).float().cpu().numpy()
-    return arrays, {"max_relative_error_vs_float64": worst, "method": method}
 
 
 # ---- storage ----------------------------------------------------------------------------------

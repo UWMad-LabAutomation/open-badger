@@ -1,4 +1,4 @@
-"""Offline n-step advantages of action chunks, their divergence phases and weights, and action sampling pools.
+"""Offline n-step advantages of action chunks, and their divergence phases and weights.
 
 An anchor ``t`` of an episode with ``T`` labeled frames owns the action chunk of frames ``t .. t+h-1``
 (clipped to ``T``). With step penalty ``c`` and failure penalty ``P`` the return is
@@ -11,8 +11,7 @@ An anchor ``t`` of an episode with ``T`` labeled frames owns the action chunk of
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping
 
 import numpy as np
 
@@ -101,63 +100,8 @@ def phase_weights(phase: np.ndarray, weights: Mapping[str, float] | None = None)
     return np.array([table[name] for name in CHUNK_PHASES], dtype=np.float64)[np.asarray(phase, dtype=np.int64)]
 
 
-
 def anchor_count(length: int, anchor_stride: int) -> int:
     """Number of anchors of an episode with ``length`` labeled frames."""
     return len(range(0, length, anchor_stride))
 
 
-@dataclass
-class ChunkPool:
-    """Recorded chunks to swap in for an anchor's own actions: same task, another episode.
-
-    ``any_frame`` draws uniformly over the task's chunks; ``frame_matched`` draws among the chunks
-    whose anchor frame is nearest the anchor's own (equal frame when the pool has one).
-    """
-
-    tasks: np.ndarray
-    episodes: np.ndarray
-    frames: np.ndarray
-    seed: int = 0
-
-    def __post_init__(self) -> None:
-        self.tasks, self.episodes, self.frames = (np.asarray(a, dtype=np.int64) for a in (self.tasks, self.episodes, self.frames))
-        self.rng = np.random.default_rng(self.seed)
-        self.by_task = {int(t): np.flatnonzero(self.tasks == t) for t in np.unique(self.tasks)}
-        self._frame_cache: dict[tuple[int, int], list[np.ndarray]] = {}
-
-    def _draw(self, pool: np.ndarray, episode: int) -> int | None:
-        """A random member of ``pool`` from another episode, None if there is none."""
-        for _ in range(16):
-            pick = int(pool[self.rng.integers(len(pool))])
-            if self.episodes[pick] != episode:
-                return pick
-        others = pool[self.episodes[pool] != episode]
-        return int(others[self.rng.integers(len(others))]) if len(others) else None
-
-    def any_frame(self, tasks: Sequence[int], episodes: Sequence[int]) -> np.ndarray:
-        """One recorded chunk per anchor, drawn uniformly from other episodes of the same task."""
-        picks = []
-        for task, episode in zip(tasks, episodes):
-            pool = self.by_task[int(task)]
-            pick = self._draw(pool, int(episode))
-            picks.append(int(pool[0]) if pick is None else pick)
-        return np.array(picks, dtype=np.int64)
-
-    def frame_matched(self, tasks: Sequence[int], frames: Sequence[int], episodes: Sequence[int]) -> np.ndarray:
-        """One recorded chunk per anchor, from other episodes of the same task at the nearest anchor frame."""
-        picks = []
-        for task, frame, episode in zip(tasks, frames, episodes):
-            key = (int(task), int(frame))
-            if key not in self._frame_cache:
-                pool = self.by_task[key[0]]
-                gap = np.abs(self.frames[pool] - key[1])
-                self._frame_cache[key] = [pool[gap == g] for g in np.unique(gap)]
-            for group in self._frame_cache[key]:
-                pick = self._draw(group, int(episode))
-                if pick is not None:
-                    break
-            else:
-                pick = int(group[0])
-            picks.append(pick)
-        return np.array(picks, dtype=np.int64)

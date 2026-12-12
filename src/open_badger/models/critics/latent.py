@@ -1,8 +1,7 @@
-"""Distributional critics over cached V-JEPA latents: Q(o, a) or V(o), plus a factorized variant."""
+"""Distributional critic over cached V-JEPA latents: Q(o, a), or V(o) without action tokens, and its transformer layers."""
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -12,18 +11,80 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from open_badger.data.returns import (
-    ReturnConfig,
-    classes_to_returns,
-    ground_truth_return,
-    reconstruct_return,
-    returns_to_classes,
-)
 from open_badger.models.base import ModelRegistry
-from open_badger.models.critics.base import ValueCritic
-from open_badger.models.critics.layers import Attention, Block, parameter_table
-from open_badger.models.critics.reporting import PhaseReporting
+from open_badger.models.critics.base import PhaseReporting, ValueCritic
 from open_badger.models.critics.weighting import SupervisionWeighting
+
+
+class Attention(nn.Module):
+    """Multi-head attention with an optional key mask, used for both self- and cross-attention."""
+
+    def __init__(self, width: int, heads: int) -> None:
+        super().__init__()
+        if width % heads:
+            raise ValueError("latent.width must be divisible by latent.heads.")
+        self.heads = heads
+        self.q = nn.Linear(width, width, bias=False)
+        self.k = nn.Linear(width, width, bias=False)
+        self.v = nn.Linear(width, width, bias=False)
+        self.out = nn.Linear(width, width, bias=False)
+
+    def forward(
+        self, x: torch.Tensor, context: torch.Tensor, keep: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        """Attend from ``x`` to ``context``; ``keep`` marks the keys that may be attended to."""
+        batch, queries, width = x.shape
+
+        def split(t: torch.Tensor) -> torch.Tensor:
+            return t.view(t.shape[0], t.shape[1], self.heads, -1).transpose(1, 2)
+
+        mask = None if keep is None else keep[:, None, None, :]
+        out = F.scaled_dot_product_attention(
+            split(self.q(x)), split(self.k(context)), split(self.v(context)), attn_mask=mask
+        )
+        return self.out(out.transpose(1, 2).reshape(batch, queries, width))
+
+
+class SwiGLU(nn.Module):
+    """Gated feed-forward layer ``down(silu(gate(x)) * up(x))``."""
+
+    def __init__(self, width: int, hidden: int) -> None:
+        super().__init__()
+        self.gate = nn.Linear(width, hidden, bias=False)
+        self.up = nn.Linear(width, hidden, bias=False)
+        self.down = nn.Linear(hidden, width, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply the gated feed-forward layer."""
+        return self.down(F.silu(self.gate(x)) * self.up(x))
+
+
+class Block(nn.Module):
+    """Self-attention over the latent tokens, cross-attention to the visual tokens, SwiGLU."""
+
+    def __init__(self, width: int, heads: int, ffn_dim: int, dropout: float) -> None:
+        super().__init__()
+        self.self_norm = nn.RMSNorm(width)
+        self.self_attn = Attention(width, heads)
+        self.cross_norm = nn.RMSNorm(width)
+        self.context_norm = nn.RMSNorm(width)
+        self.cross_attn = Attention(width, heads)
+        self.ffn_norm = nn.RMSNorm(width)
+        self.ffn = SwiGLU(width, ffn_dim)
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(self, x: torch.Tensor, visual: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
+        """Self-attention, cross-attention to the visual tokens and feed-forward, each pre-normalized and residual."""
+        h = self.self_norm(x)
+        x = x + self.dropout(self.self_attn(h, h, keep))
+        x = x + self.dropout(self.cross_attn(self.cross_norm(x), self.context_norm(visual)))
+        return x + self.dropout(self.ffn(self.ffn_norm(x)))
+
+
+def parameter_table(*shape: int) -> nn.Parameter:
+    """Learned parameter of ``shape`` initialized from N(0, 0.02^2)."""
+    return nn.Parameter(torch.randn(*shape) * 0.02)
+
 
 # Order of the non-visual tokens; also the type-embedding index of each kind.
 LATENT, READOUT, TASK, STATE, ACTION = range(5)
@@ -314,181 +375,3 @@ class LatentCritic(PhaseReporting, ValueCritic):
 
     def _parameter_group(self, name: str) -> str:
         return "critic"
-
-
-@ModelRegistry.register()
-class FactorizedLatentCritic(LatentCritic):
-    """The latent critic with a duration head and a failure head in place of the Q head.
-
-    ``value_head`` is a distribution over the steps left in the episode, on ``value.num_bins`` bins
-    spanning ``[0, value.max_episode_length]`` steps. ``outcome_head`` is the logit that the episode
-    fails. The failure penalty is in no target, loss or gradient: ``reconstructed_return`` applies
-    any penalty at inference, with ``value.failure_penalty`` only the default. Evaluation returns
-    the supervised loss (duration plus weighted outcome) without the prediction term.
-    """
-
-    model_name = "factorized_latent_critic"
-
-    def build_network(self) -> None:
-        """The latent critic network with a duration head over steps remaining and a failure logit."""
-        super().build_network()
-        if self.supervision is not None:
-            raise ValueError("supervision_weighting is only implemented for the latent Q critic.")
-        value_config = self.config.get("value", {}) or {}
-        width = int((self.config.get("latent", {}) or {}).get("width", 384))
-        self.outcome_head = nn.Linear(width, 1)
-        self.outcome_weight = float(value_config.get("outcome_weight", 1.0))
-        self.failure_penalty = float(value_config.get("failure_penalty", 1200.0))
-        self.duration_config = dataclasses.replace(
-            ReturnConfig.from_mapping(value_config), failure_penalty=0.0
-        )
-        grid = classes_to_returns(torch.arange(self.num_value_bins), self.duration_config)
-        self.register_buffer("duration_grid", grid, persistent=False)
-        self.to(device=self.device, dtype=self.dtype)
-
-    def forward(self, inputs: Mapping[str, torch.Tensor], **kwargs: Any) -> dict[str, torch.Tensor]:
-        """Latent-critic outputs plus the failure logit and probability."""
-        outputs = super().forward(inputs, **kwargs)
-        logit = self.outcome_head(outputs["readout"]).squeeze(-1)
-        outputs["failure_logit"] = logit
-        outputs["failure_probability"] = torch.sigmoid(logit)
-        return outputs
-
-    def duration_return(self, outputs: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        """Expected duration return, the non-positive ``-step_penalty * remaining steps``."""
-        return (outputs["probabilities"].float() * self.duration_grid).sum(dim=-1)
-
-    def expected_duration(self, outputs: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        """Expected number of steps remaining."""
-        return -self.duration_return(outputs) / self.duration_config.step_penalty
-
-    def reconstructed_return(
-        self, outputs: Mapping[str, torch.Tensor], failure_penalty: float | None = None, *, hard: bool = False
-    ) -> torch.Tensor:
-        """``-E[duration] - C * P(failure)`` (or with ``P >= 0.5`` when ``hard``), with ``C`` defaulting to ``value.failure_penalty``."""
-        penalty = self.failure_penalty if failure_penalty is None else failure_penalty
-        return reconstruct_return(
-            self.duration_return(outputs), outputs["failure_probability"], penalty, hard=hard
-        )
-
-    def _duration_targets(self, batch: Mapping[str, Any], device: torch.device) -> torch.Tensor:
-        steps = torch.as_tensor(batch["steps_remaining"], device=device).float().reshape(-1)
-        return returns_to_classes(-self.duration_config.step_penalty * steps, self.duration_config).to(device)
-
-    @staticmethod
-    def _failed(batch: Mapping[str, Any], device: torch.device) -> torch.Tensor:
-        return ~torch.as_tensor(batch["success"], device=device).bool().reshape(-1)
-
-    def duration_loss(self, batch: Mapping[str, Any], outputs: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        """Cross-entropy of the duration distribution."""
-        logits = outputs["logits"]
-        return F.cross_entropy(logits.float(), self._duration_targets(batch, logits.device))
-
-    def outcome_loss(self, batch: Mapping[str, Any], outputs: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        """Binary cross-entropy of the failure logit."""
-        logit = outputs["failure_logit"]
-        return F.binary_cross_entropy_with_logits(logit.float(), self._failed(batch, logit.device).float())
-
-    def compute_loss(self, batch: Any, outputs: Any) -> torch.Tensor:
-        """Duration loss plus ``value.outcome_weight`` times the failure loss."""
-        return self.duration_loss(batch, outputs) + self.outcome_weight * self.outcome_loss(batch, outputs)
-
-    def return_bucket_width(self) -> float:
-        """Width of one bin of a return grid spanning the longest episode plus the default penalty."""
-        config = dataclasses.replace(self.duration_config, failure_penalty=self.failure_penalty)
-        return -config.min_return / (self.num_value_bins - 1)
-
-    def compute_metrics(self, batch: Any, outputs: Any) -> dict[str, float]:
-        """Duration, failure-head and reconstructed-return metrics of a batch."""
-        device = outputs["logits"].device
-        step = self.duration_config.step_penalty
-        probabilities = outputs["probabilities"].float()
-        targets = self._duration_targets(batch, device)
-        steps = torch.as_tensor(batch["steps_remaining"], device=device).float().reshape(-1)
-        failed = self._failed(batch, device)
-        failure = outputs["failure_probability"].float()
-        truth = ground_truth_return(steps, ~failed, self.failure_penalty, step).to(device)
-        mae = (self.reconstructed_return(outputs) - truth).abs().mean()
-        bins = torch.arange(self.num_value_bins, device=device)
-        return {
-            "accuracy": (probabilities.argmax(dim=-1) == targets).float().mean(),
-            "expected_abs_bin_error": ((probabilities * bins).sum(dim=-1) - targets).abs().mean(),
-            "mean_abs_bin_error": (probabilities.argmax(dim=-1) - targets).abs().float().mean(),
-            "expected_duration_mae": (self.expected_duration(outputs) - steps).abs().mean(),
-            "outcome_accuracy": ((failure >= 0.5) == failed).float().mean(),
-            "brier": (failure - failed.float()).square().mean(),
-            "mean_pred_failure_prob": failure.mean(),
-            "actual_failure_rate": failed.float().mean(),
-            "expected_return_mae": mae,
-            "expected_return_mae_hard": (self.reconstructed_return(outputs, hard=True) - truth).abs().mean(),
-            "expected_return_bucket_error": mae / self.return_bucket_width(),
-        }
-
-    def _factorized_gradient_diagnostics(
-        self, objectives: Mapping[str, tuple[torch.Tensor, float]]
-    ) -> dict[str, float]:
-        """Per-objective gradient norms, pairwise cosines and weighted ratios on the shared blocks.
-
-        ``objectives`` maps a name to ``(loss, weight)``. ``.grad`` is left untouched.
-        """
-        per_block = [[p for p in block.parameters() if p.requires_grad] for block in self.blocks]
-        params = [p for block in per_block for p in block]
-        grads = {}
-        for name, (loss, _) in objectives.items():
-            raw = torch.autograd.grad(loss, params, retain_graph=True, allow_unused=True)
-            grads[name] = [torch.zeros_like(p) if g is None else g.float() for g, p in zip(raw, params)]
-        names, eps = list(objectives), 1e-12
-
-        def scope(low: int, high: int, suffix: str) -> dict[str, float]:
-            out: dict[str, float] = {}
-            norm = {
-                n: torch.sqrt(sum(g.square().sum() for g in grads[n][low:high])).item() for n in names
-            }
-            for n in names:
-                out[f"grad_norm_{n}{suffix}"] = norm[n]
-                out[f"grad_wnorm_{n}{suffix}"] = objectives[n][1] * norm[n]
-            for i, a in enumerate(names):
-                for b in names[i + 1 :]:
-                    dot = sum((x * y).sum() for x, y in zip(grads[a][low:high], grads[b][low:high])).item()
-                    out[f"grad_cos_{a}_{b}{suffix}"] = dot / (norm[a] * norm[b] + eps)
-                    out[f"grad_ratio_{b}_to_{a}{suffix}"] = (
-                        objectives[b][1] * norm[b] / (objectives[a][1] * norm[a] + eps)
-                    )
-            return out
-
-        metrics = scope(0, len(params), "")
-        offset = 0
-        for index, block in enumerate(per_block):
-            metrics.update(scope(offset, offset + len(block), f"_block{index}"))
-            offset += len(block)
-        return metrics
-
-    def training_step(self, batch: Mapping[str, Any]) -> dict[str, Any]:
-        """Loss (duration, failure and weighted prediction terms) and scalar metrics of one batch."""
-        inputs = self.preprocess_batch(batch)
-        outputs = self(inputs)
-        loss_duration = self.duration_loss(batch, outputs)
-        loss_outcome = self.outcome_loss(batch, outputs)
-        loss_pred = self._prediction_loss(inputs, outputs)
-        supervised = loss_duration + self.outcome_weight * loss_outcome
-        total = supervised if loss_pred is None else supervised + self.loss_weight * loss_pred
-        metrics: dict[str, Any] = {}
-        if self.training and self._diagnostics_due():
-            objectives = {"duration": (loss_duration, 1.0), "outcome": (loss_outcome, self.outcome_weight)}
-            if loss_pred is not None:
-                objectives["pred"] = (loss_pred, self.loss_weight)
-            metrics.update(self._factorized_gradient_diagnostics(objectives))
-        with torch.no_grad():
-            metrics.update(self.compute_metrics(batch, outputs))
-            metrics["loss_duration"] = loss_duration.detach()
-            metrics["loss_outcome"] = loss_outcome.detach()
-            metrics["loss_outcome_weighted"] = self.outcome_weight * loss_outcome.detach()
-            metrics["loss_total"] = total.detach()
-            if loss_pred is not None:
-                metrics["loss_pred"] = loss_pred.detach()
-                metrics["loss_pred_weighted"] = self.loss_weight * loss_pred.detach()
-        return {
-            "loss": total if self.training else supervised,
-            "outputs": outputs,
-            "metrics": self._normalize_metrics(metrics),
-        }

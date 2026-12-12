@@ -234,22 +234,6 @@ def load_episode_states(root: str | Path, episodes: Sequence[int]) -> dict[int, 
     return out
 
 
-def state_statistics(states: Mapping[int, np.ndarray], lengths: Mapping[int, int]) -> dict[str, Any]:
-    """Per-component statistics over the analysed frames of the training episodes (raw units)."""
-    stacked = np.concatenate([states[e][: lengths[e]] for e in sorted(states)])
-    q = np.quantile(stacked, [0.01, 0.99], axis=0)
-    layout = state_layout()
-    return {
-        "frames": len(stacked),
-        "components": [
-            {**row, "mean": float(stacked[:, row["index"]].mean()), "std": float(stacked[:, row["index"]].std()),
-             "q01": float(q[0, row["index"]]), "q99": float(q[1, row["index"]]),
-             "min": float(stacked[:, row["index"]].min()), "max": float(stacked[:, row["index"]].max())}
-            for row in layout
-        ],
-    }
-
-
 def frame_before(states: np.ndarray, frame: int, delta: int) -> np.ndarray:
     """State ``delta`` frames before ``frame`` (the episode's first frame before it starts, as for the latents)."""
     return states[max(frame - delta, 0)]

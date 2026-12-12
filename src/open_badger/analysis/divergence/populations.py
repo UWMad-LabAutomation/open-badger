@@ -83,20 +83,6 @@ def build_population_plans(
     return plans
 
 
-def population_counts(plan: PopulationPlan, frame: int, rows: Sequence[int]) -> dict[str, int]:
-    """Number of active episodes of each group among ``rows`` at ``frame``."""
-    active = set(plan.active(frame))
-    return {g: sum(1 for i in rows if i in active and plan.groups[i] == g) for g in GROUPS}
-
-
-def episode_table(plan: PopulationPlan) -> list[dict[str, Any]]:
-    """One row per episode: task, group, labeled length, training-pool flag and layout."""
-    return [
-        {"task": plan.task, "episode": e, "group": g, "labeled_length": n, "in_train": t, "layout_id": lay}
-        for e, g, n, t, lay in zip(plan.episodes, plan.groups, plan.lengths, plan.in_train, plan.layouts, strict=True)
-    ]
-
-
 def speed_summary(plan: PopulationPlan) -> dict[str, dict[str, float]]:
     """Labeled-length statistics of each group."""
     out = {}

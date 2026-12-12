@@ -1,4 +1,4 @@
-"""Run local OpenBadger training or a one-batch model smoke test."""
+"""Run local critic training."""
 
 from __future__ import annotations
 
@@ -15,12 +15,13 @@ from open_badger.data import (
     DatasetMetadata,
     ReturnLabeledDataset,
 )
-from open_badger.logging import ExperimentLogger, default_run_name
+from open_badger.experiment_logging import ExperimentLogger, default_run_name
 from open_badger.models.critics.weighting import phase_ratios
 from open_badger.training.checkpointing import (
     BestSnapshots,
     prepare_checkpointing,
     tracked_snapshots,
+    write_run_manifest,
 )
 from open_badger.training.datasets import apply_loader_overrides, prepare_training_data
 from open_badger.training.loop import (
@@ -31,63 +32,7 @@ from open_badger.training.loop import (
     evaluate,
     train,
 )
-from open_badger.training.manifest import write_run_manifest
 
-
-def run_vla_smoke_test(model: torch.nn.Module, batches: Any) -> None:
-    """One forward pass and loss on the first batch, without a backward pass."""
-    model.train()
-    try:
-        batch = next(iter(batches))
-    except StopIteration as exc:
-        raise ValueError("The training dataset produced no batches.") from exc
-
-    with torch.no_grad():
-        result = model.training_step(batch)
-    loss = result.get("loss") if isinstance(result, Mapping) else None
-    if not torch.is_tensor(loss) or loss.numel() != 1:
-        raise TypeError("VLA smoke test expected training_step() to return a scalar loss.")
-    if not bool(torch.isfinite(loss)):
-        raise FloatingPointError("VLA smoke-test loss is not finite.")
-    metrics = result.get("metrics", {})
-    print(f"VLA forward/loss smoke test passed: loss={loss.detach().float().item():.6f}")
-    if isinstance(metrics, Mapping):
-        for name, value in metrics.items():
-            if isinstance(value, (int, float)):
-                print(f"  {name}: {value}")
-
-def run_vla_inference_smoke_test(model: torch.nn.Module, batches: Any) -> None:
-    """Predict one action chunk from the first batch and check that it is finite."""
-    predict_from_batch = getattr(model, "predict_action_chunk_from_batch", None)
-    if not callable(predict_from_batch):
-        raise TypeError("VLA models must implement predict_action_chunk_from_batch().")
-    model.eval()
-    try:
-        batch = next(iter(batches))
-    except StopIteration as exc:
-        raise ValueError("The VLA inference dataset produced no batches.") from exc
-
-    # Predict from observations only; drop the supervised target and its mask.
-    if isinstance(batch, Mapping):
-        batch = {
-            key: value for key, value in batch.items() if key not in {"action", "action_is_pad"}
-        }
-    with torch.inference_mode():
-        actions = predict_from_batch(batch)
-    if not torch.is_tensor(actions) or actions.ndim != 3:
-        raise TypeError(
-            "VLA inference smoke test expected an action tensor with shape "
-            "[batch, horizon, action_dim]."
-        )
-    if actions.shape[0] != 1 or actions.shape[1] < 1 or actions.shape[2] < 1:
-        raise ValueError(f"Unexpected predicted action chunk shape: {tuple(actions.shape)}.")
-    if not bool(torch.isfinite(actions).all()):
-        raise FloatingPointError("VLA produced non-finite actions.")
-    print(
-        "VLA inference smoke test passed: "
-        f"action_shape={tuple(actions.shape)}, "
-        f"range=[{actions.min().item():.4f}, {actions.max().item():.4f}]"
-    )
 
 def print_parameter_summary(model: torch.nn.Module) -> None:
     """Print the total and trainable parameter counts."""
@@ -107,8 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path(__file__).resolve().parents[3] / "configs/training/vla/molmoact2.yaml",
-        help="High-level training YAML config.",
+        required=True,
+        help="Experiment YAML config.",
     )
     parser.add_argument(
         "--data-config",
@@ -123,40 +68,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--data-root", type=Path, help="Override data.source.root.")
     parser.add_argument(
-        "--outcomes-path",
-        type=Path,
-        help="Override data.source.outcomes_path (episode success/failure JSON for value critics).",
-    )
-    parser.add_argument(
         "--episodes",
         nargs="+",
         type=int,
         help="Override data.source.episodes with selected episode indices.",
     )
     parser.add_argument(
-        "--image-keys",
-        nargs="+",
-        help="Override data.features.image_keys with selected camera features.",
-    )
-    parser.add_argument(
-        "--normalize-gripper",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Override data.embodiment.normalize_gripper.",
-    )
-    parser.add_argument(
         "--all-sources",
         action="store_true",
         help="Ignore data.source_filter (keep human demonstrations), e.g. to evaluate a critic trained with them.",
     )
-    parser.add_argument("--revision", help="Override data.source.revision.")
     parser.add_argument("--strategy", help="Override the configured fine-tuning strategy.")
-    parser.add_argument(
-        "--action-expert-only",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Train only action-expert parameters alongside the selected fine-tuning method.",
-    )
     parser.add_argument(
         "--gradient-checkpointing",
         action=argparse.BooleanOptionalAction,
@@ -213,19 +135,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--wandb-mode",
         choices=("online", "offline", "disabled"),
         help="Override W&B logging mode.",
-    )
-    smoke_tests = parser.add_mutually_exclusive_group()
-    smoke_tests.add_argument(
-        "--vla-smoke-test",
-        dest="vla_smoke_test",
-        action="store_true",
-        help="Run one VLA forward/loss batch without backward or optimizer updates.",
-    )
-    smoke_tests.add_argument(
-        "--vla-inference-smoke-test",
-        dest="vla_inference_smoke_test",
-        action="store_true",
-        help="Predict one VLA action chunk from a real observation batch.",
     )
     return parser
 
@@ -500,15 +409,11 @@ def run_training(
         print(f"  {name}: {value:.6f}")
 
 def main(argv: list[str] | None = None) -> None:
-    """Entry point of ``badger train``: a smoke test or a full training run."""
+    """Entry point of ``badger train``."""
     args = build_parser().parse_args(argv)
     model_config, data_config, dataset, metadata, validation_sets = prepare_training_data(args)
     apply_loader_overrides(args, data_config)
-    model = build_model(
-        model_config,
-        dataset_metadata=metadata,
-        native_metadata=dataset.meta,
-    )
+    model = build_model(model_config, dataset_metadata=metadata)
     if not isinstance(model, torch.nn.Module):
         raise TypeError("The model registry must return a torch.nn.Module.")
     configure_supervision(model, dataset)
@@ -521,13 +426,6 @@ def main(argv: list[str] | None = None) -> None:
 
     shuffle_seed = int((model_config.get("training", {}) or {}).get("seed") or 0)
     batches = build_training_dataloader(dataset, data_config, seed=shuffle_seed)
-    if args.vla_smoke_test:
-        run_vla_smoke_test(model, batches)
-        return
-    if args.vla_inference_smoke_test:
-        run_vla_inference_smoke_test(model, batches)
-        return
-
     run_training(
         args,
         model_config,

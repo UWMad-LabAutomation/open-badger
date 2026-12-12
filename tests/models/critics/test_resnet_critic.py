@@ -166,11 +166,8 @@ def test_invalid_configuration_and_inputs_are_rejected():
 
 
 def test_shipped_job_trains_under_the_conditions_of_the_jepa_critic():
-    resnet_model, resnet_data = load_training_config(REPO / "configs/training/critics/image/resnet18.yaml")
-    jepa_model, jepa_data = load_training_config(
-        REPO / "configs/training/critics/latent/state_value.yaml",
-        data_config_path=REPO / "configs/data/robocasa_latents_jepa_critic_1.yaml",
-    )
+    resnet_model, resnet_data = load_training_config(REPO / "configs/experiments/critic/resnet18_state_value.yaml")
+    jepa_model, jepa_data = load_training_config(REPO / "configs/experiments/critic/jepa_state_value.yaml")
 
     assert resnet_model["model"]["name"] == "resnet18_image_critic"
     assert resnet_model["finetuning"]["selected_strategy"] == "full_finetune"

@@ -1,15 +1,13 @@
-"""Offline n-step advantage labels of every action chunk, from a state-value critic and a marginalized action-conditioned one.
+"""Offline n-step advantage labels of every action chunk, from state-value critics.
 
 Stages (each reads what the earlier ones wrote under ``output_dir``; none trains anything):
 
 * ``counts``  (no critic) episodes and chunks per task, split, source and outcome.
-* ``infer``   (GPU) values of every anchor: V(s) of the action-free critic; for the action-conditioned critic Q(s, a) with
-  the recorded chunk and V(s) as the mean of Q over recorded chunks of other episodes of the same task, drawn from any frame
-  (``_any``) and from the nearest anchor frame (``_frame``).
-* ``labels``  ``A(t) = R + V(t+n) - V(t)`` for each value source, with terminal rewards and zero terminal values, the divergence
+* ``infer``   (GPU) V(s) of every anchor, from each critic of the config.
+* ``labels``  ``A(t) = R + V(t+n) - V(t)`` for each critic, with terminal rewards and zero terminal values, the divergence
   phase and loss weight of the chunk, and the train / valid / test split (``advantage_labels.parquet``).
 * ``analyze`` distributions of train versus held-out advantages (memorization), value quality, outcome separation after the
-  divergence onset, temporal profiles, noise and agreement between critics.
+  divergence onset, temporal profiles, and agreement between critics.
 * ``curves``  value and advantage curves with camera frames of a held-out success and failure of the configured tasks.
 
     badger analyze advantages --config configs/analysis/advantages.yaml --stages counts
@@ -20,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any
 
 from open_badger.analysis.advantages.curves import stage_curves
 from open_badger.analysis.advantages.labels import (
@@ -29,15 +26,9 @@ from open_badger.analysis.advantages.labels import (
     stage_labels,
 )
 from open_badger.analysis.advantages.report import stage_analyze
+from open_badger.config import read_config
 
 STAGES = ("counts", "infer", "labels", "analyze", "curves")
-
-
-def read_config(path: Path) -> dict[str, Any]:
-    """Analysis settings from a YAML file."""
-    import yaml
-
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

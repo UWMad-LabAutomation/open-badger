@@ -5,7 +5,7 @@ import pytest
 
 from open_badger.sim import rollout
 from open_badger.sim.gate import choose_gate_episodes, state_drift
-from open_badger.sim.policy import add_indicator, episode_seed
+from open_badger.sim.rollout import add_indicator, episode_seed
 
 INSTRUCTION = "Open the left drawer."
 PROMPT = f"<|im_start|>user\n<image-1>{INSTRUCTION}<|im_end|>\n<|im_start|>assistant\n"

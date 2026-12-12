@@ -40,7 +40,7 @@ def apply_gradient_checkpointing_override(
     if enabled is None:
         return
     finetuning = dict(model_config.get("finetuning", {}) or {})
-    strategy = str(finetuning.get("selected_strategy", "lora"))
+    strategy = str(finetuning.get("selected_strategy", "full_finetune"))
     strategies = dict(finetuning.get("strategies", {}) or {})
     strategy_config = dict(strategies[strategy])
     strategy_config["gradient_checkpointing"] = enabled
@@ -62,32 +62,18 @@ def prepare_training_data(
     seed = model_training.get("seed")
     if seed is not None:
         seed_training(int(seed))
-    finetuning_config = dict(model_config.get("finetuning", {}) or {})
-    if args.action_expert_only is not None:
-        finetuning_config["action_expert_only"] = args.action_expert_only
-    model_config["finetuning"] = finetuning_config
     source = dict(data_config.get("source", {}) or {})
     if args.dataset_id is not None:
         source["dataset_id"] = args.dataset_id
-    if args.revision is not None:
-        source["revision"] = args.revision
     if args.backend is not None:
         source["backend"] = args.backend
     if args.data_root is not None:
         source["root"] = str(args.data_root)
     if args.episodes is not None:
         source["episodes"] = args.episodes
-    if args.outcomes_path is not None:
-        source["outcomes_path"] = str(args.outcomes_path)
     data_config["source"] = source
     if args.all_sources:
         data_config["source_filter"] = None
-    if args.image_keys is not None:
-        data_config.setdefault("features", {})["image_keys"] = args.image_keys
-    if args.normalize_gripper is not None:
-        embodiment_config = dict(data_config.get("embodiment", {}) or {})
-        embodiment_config["normalize_gripper"] = args.normalize_gripper
-        data_config["embodiment"] = embodiment_config
 
     full = open_lerobot_dataset(data_config)
     if len(full) == 0:

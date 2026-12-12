@@ -332,55 +332,6 @@ def plot_population(setup, series, path: Path) -> list[Path]:
     return [save_figure(fig, path / "population.png", int(setup.config["plots"]["dpi"]))]
 
 
-def plot_overlay(setup, series, selection: dict[str, np.ndarray], plan, path: Path) -> list[Path]:
-    """Camera frames of one success and one failure with the informative tokens drawn over them."""
-    import copy
-
-    from matplotlib.patches import Rectangle
-
-    from open_badger.analysis.common import DatasetFrames
-
-    plt = pyplot()
-    config = copy.deepcopy(dict(setup.data_config))
-    config["source"] = {**config["source"], "root": str(setup.dataset_root)}
-    provider = DatasetFrames(config)
-    geometry = setup.geometry
-    eligible_frames = series.frames[series.eligible]
-    if len(eligible_frames) == 0:
-        return []
-    picks = sorted({int(eligible_frames[int(i)]) for i in np.linspace(0, len(eligible_frames) - 1, 3)})
-    weights, directions = selection["weights"], np.zeros(geometry.count)
-    directions[selection["tokens"]] = selection["direction"]
-    top = weights.max() or 1.0
-    out = []
-    for frame in picks:
-        positions = plan.active(frame)
-        success = [i for i in positions if plan.success[i]]
-        failure = [i for i in positions if not plan.success[i]]
-        if not success or not failure:
-            continue
-        fig, axes = plt.subplots(2, len(geometry.cameras), figsize=(4.2 * len(geometry.cameras), 8.2), squeeze=False)
-        for row, (label, position) in enumerate((("success", success[0]), ("failure", failure[0]))):
-            images = provider(plan.episodes[position], frame)
-            for c in range(len(geometry.cameras)):
-                ax = axes[row, c]
-                ax.imshow(images[c])
-                height, width = images[c].shape[:2]
-                for k in selection["tokens"]:
-                    cam, _, r, q = geometry.locate(int(k))
-                    if cam != c:
-                        continue
-                    color = FAILURE_COLOR if directions[k] > 0 else SUCCESS_COLOR
-                    ax.add_patch(Rectangle((q * width / geometry.cols, r * height / geometry.rows), width / geometry.cols, height / geometry.rows,
-                                           fill=True, facecolor=color, edgecolor=color, alpha=0.15 + 0.5 * weights[k] / top, lw=0.5))
-                ax.set_xticks([])
-                ax.set_yticks([])
-                ax.set_title(f"{label}, episode {plan.episodes[position]}, {CAMERA_LABELS[c] if len(geometry.cameras) == 3 else c}", fontsize=8)
-        fig.suptitle(f"{plan.task} frame {frame}: informative tokens (red: failure-like, green: success-like; opacity ~ weight)", fontsize=9)
-        out.append(save_figure(fig, path / f"informative_tokens_t{frame:05d}.png", int(setup.config["plots"]["dpi"])))
-    return out
-
-
 # ---- driver -----------------------------------------------------------------------------------
 
 
@@ -429,10 +380,6 @@ def make_all_plots(setup, args) -> None:
             if "noise_floor" in kinds and has_stats:
                 plot_noise_floor(setup, joint, state, visual, p_task, int(rank[0]), task_dir)
             macro[plan.task] = joint
-        selection_path = setup.output / "selection" / f"{plan.task}.npz"
-        if "overlay" in kinds and plots_cfg.get("frames_overlay", True) and selection_path.is_file():
-            with np.load(selection_path) as saved:
-                plot_overlay(setup, visual, {k: saved[k] for k in saved.files}, plan, task_dir)
         print(f"[{plan.task}] plots written under {task_dir}", flush=True)
     if macro and "auroc" in kinds:
         _macro_auroc(setup, macro, root / "macro")

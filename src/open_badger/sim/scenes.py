@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
+
+from open_badger.config import read_config
 
 # Environment action order (the composite controller's): end-effector position and rotation, gripper, base motion, mode.
 ENV_ACTION_ORDER = {
@@ -138,7 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    config = read_config(args.config)
     settings = config["scenes"]
     subset = json.loads(Path(settings["subset"]).read_text(encoding="utf-8"))
     records = {task: read_episode_records(Path(spec["dataset"])) for task, spec in config["tasks"].items()}

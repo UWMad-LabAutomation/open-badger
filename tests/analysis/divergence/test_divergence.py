@@ -48,7 +48,6 @@ from open_badger.analysis.divergence.temporal import (
     TemporalConfig,
     fwer_adjusted,
     run_start,
-    select_informative,
     temporal_summary,
 )
 from open_badger.analysis.divergence.tokens import (
@@ -368,25 +367,6 @@ def test_temporal_summary_finds_onset_persistence_and_recovery():
     assert np.isnan(brief["first_sustained_frame"]) and brief["first_reliable_frame"] == 48
 
 
-def test_selection_on_one_half_generalizes_to_the_other_only_for_real_signal():
-    rng = np.random.default_rng(0)
-    t, k = 8, 300
-    frames = np.arange(t) * 16
-    half = 0.5 + 0.03 * rng.normal(size=(t, 4, k))
-    half[:, :, :10] += 0.2  # ten tokens informative in both halves of both splits
-    result = select_informative(half, frames, np.ones(t, bool), 0, TemporalConfig(selection_top=10, selection_null_sets=300), seed=0)
-    assert set(result["tokens"]) == set(range(10))
-    a_to_b = result["A_to_B"]
-    assert a_to_b["held_out_score"] > 0.15 and a_to_b["held_out_percentile_among_random"] > 0.99
-    assert a_to_b["rank_correlation_all_tokens"] > 0.0
-    assert result["weights"].sum() == pytest.approx(1.0)
-    noise = 0.5 + 0.03 * rng.normal(size=(t, 4, k))
-    null = select_informative(noise, frames, np.ones(t, bool), 0, TemporalConfig(selection_top=10, selection_null_sets=300), seed=0)
-    # Tokens picked for looking good on half A are no better than random on half B.
-    assert null["A_to_B"]["held_out_score"] < null["A_to_B"]["selection_score"] / 2
-    assert null["A_to_B"]["held_out_percentile_among_random"] < 0.99
-
-
 # ---- end to end on a fake dataset ---------------------------------------------------------------
 
 TASKS = ["CoffeeSetupMug", "OpenDrawer"]
@@ -447,8 +427,7 @@ def fake_repo(tmp_path, monkeypatch):
                                 halves=2, matched=3, min_per_class=4, token_chunk=3, replicate_chunk=32, min_scene_pairs=3)
     config["state"]["deltas"] = [4, 16]
     config["temporal"].update(sustained_steps=2)
-    config["selection"].update(top_tokens=3, null_sets=50)
-    config["plots"].update(curve_tokens=4, dpi=40, animate=True, frames_overlay=False)
+    config["plots"].update(curve_tokens=4, dpi=40, animate=True)
     config["task_sets"]["two"] = TASKS
     config["reference"]["min_humans"] = 2
     path = root / "token.yaml"

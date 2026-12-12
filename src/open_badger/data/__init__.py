@@ -1,7 +1,7 @@
-"""Datasets: LeRobot reading, return labels, anchor frames, the latent cache, episode provenance and dataset preparation."""
+"""Datasets: LeRobot reading, return labels with episode provenance, the latent cache and anchor frames."""
 
-from .anchors import AnchorFrameDataset
 from .latents import (
+    AnchorFrameDataset,
     LatentCache,
     LatentWindowDataset,
     anchor_frames,
@@ -13,7 +13,6 @@ from .lerobot import (
     observation_history_stride,
     open_lerobot_dataset,
 )
-from .provenance import episode_sources, excluded_episodes
 from .returns import (
     OUTCOMES_RELATIVE_PATH,
     ReturnConfig,
@@ -21,6 +20,8 @@ from .returns import (
     classes_to_returns,
     effective_episode_lengths,
     episode_returns,
+    episode_sources,
+    excluded_episodes,
     load_episode_outcomes,
     load_episode_records,
     returns_to_classes,

@@ -32,7 +32,7 @@ def launch_config(**overrides):
         "volume_size_gb": 500,
         "max_runtime_seconds": 21600,
         "s3": {"bucket": "b", "prefix": "ob", "dataset_uri": "s3://b/ob/groot/datasets"},
-        "training": {"config": "configs/training/vla/groot.yaml", "args": []},
+        "training": {"config": "configs/models/groot_n1_5.yaml", "args": []},
         "wandb": {"enabled": True},
     }
     config.update(overrides)
@@ -144,7 +144,7 @@ def test_groot_request_runs_the_parallel_job_on_the_big_instance():
     spec = request["AlgorithmSpecification"]
     assert spec["ContainerEntrypoint"] == ["bash", "-c", GROOT_ENTRYPOINT_SCRIPT, "groot"]
     assert "open_badger.launch.groot_job" in GROOT_ENTRYPOINT_SCRIPT
-    assert spec["ContainerArguments"] == ["--config", "configs/training/vla/groot.yaml", "--wandb", "--max-steps", "20"]
+    assert spec["ContainerArguments"] == ["--config", "configs/models/groot_n1_5.yaml", "--wandb", "--max-steps", "20"]
     assert request["ResourceConfig"] == {"InstanceType": "ml.g6e.12xlarge", "InstanceCount": 1, "VolumeSizeInGB": 500}
     assert "EnableManagedSpotTraining" not in request
     channels = {c["ChannelName"]: c["DataSource"]["S3DataSource"]["S3Uri"] for c in request["InputDataConfig"]}
@@ -154,8 +154,8 @@ def test_groot_request_runs_the_parallel_job_on_the_big_instance():
 
 
 def test_input_files_come_from_the_training_config(tmp_path):
-    (tmp_path / "configs/training/vla").mkdir(parents=True)
-    (tmp_path / "configs/training/vla/groot.yaml").write_text(yaml.safe_dump(CONFIG))
+    (tmp_path / "configs/models").mkdir(parents=True)
+    (tmp_path / "configs/models/groot_n1_5.yaml").write_text(yaml.safe_dump(CONFIG))
 
     assert groot_input_files(launch_config(), tmp_path) == {
         "subset.json": tmp_path / "outputs/groot/subset.json",
