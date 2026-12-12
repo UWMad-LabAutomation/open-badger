@@ -1,0 +1,71 @@
+# ResNet-18 state-value critic V(s) under the conditions of the jepa-critic-1 run (configs/training/critics/latent/state_value.yaml):
+#   - the same data: the 17-task set, the split that keeps the 150 VLA post-training episodes out of training, human demonstrations
+#     kept, the same anchors (every 16th labeled frame) and validation groups (configs/data/robocasa_frames_jepa_critic_1.yaml),
+#   - the same return setup: penalty 1050, support [-2100, 0] in 201 bins, plain uniform cross-entropy,
+#   - batch 64 x 2 accumulation, five epochs, seed 42, validation every 305 updates, checkpoints every 366 updates, and the three
+#     best snapshots (overall, autonomous-only, autonomous post-divergence validation return MAE),
+#   - the same divergence onsets, which only define the pre / transition / post phases of the validation metrics.
+# What differs is the network: the ResNet-18 reads one frame per camera and the robot state, where the latent critic reads
+# V-JEPA clip latents, a four-frame state history and the task, so the learning rate and schedule are the ResNet's own (lr 1e-4,
+# constant). Compare with latent/state_value.yaml.
+
+model:
+  config: ../../../models/critics/resnet18.yaml
+  strategy: full_finetune
+  overrides:
+    value:
+      failure_penalty: 1050.0
+      max_episode_length: 1050
+      num_bins: 201
+    supervision_weighting:
+      profile: uniform
+      normalization: global_mean
+      # Width of the transition window around each onset (phase boundaries onset +- 16); no effect on the loss.
+      ramp_frames: 32
+      onsets:
+        CloseBlenderLid: 208
+        CloseFridge: null              # no sustained divergence
+        CloseToasterOvenDoor: null     # no sustained divergence
+        CoffeeSetupMug: 128
+        OpenCabinet: 144
+        OpenDrawer: 224
+        OpenStandMixerHead: null       # no sustained divergence
+        PickPlaceCounterToCabinet: 32
+        PickPlaceCounterToStove: 128
+        PickPlaceDrawerToCounter: null # onset estimate unstable (sustained 480, reliable 272, 208 on all episodes)
+        PickPlaceSinkToCounter: 160
+        PickPlaceToasterToCounter: 112
+        SlideDishwasherRack: null      # no sustained divergence
+        TurnOffStove: 208
+        TurnOnElectricKettle: 80
+        TurnOnMicrowave: null          # no sustained divergence
+        TurnOnSinkFaucet: null         # no sustained divergence
+    training:
+      checkpointing:
+        # "best": lowest overall validation return MAE.
+        best_metric: val/expected_return_mae
+        extra_best_metrics:
+          # Lowest return MAE over autonomous validation anchors.
+          best_autonomous: val_autonomous/expected_return_mae
+          # Lowest return MAE over autonomous anchors after each task's divergence window (tasks with an onset only).
+          best_post_divergence: val_autonomous/post_expected_return_mae
+
+data:
+  config: ../../../data/robocasa_frames_jepa_critic_1.yaml
+
+training:
+  logging:
+    every_steps: 3
+    console: true
+    tensorboard:
+      enabled: false
+      log_dir: null
+    wandb:
+      enabled: false
+      project: null
+      entity: null
+      run_name: null
+      mode: null
+      run_id: null
+      group: null
+      tags: []

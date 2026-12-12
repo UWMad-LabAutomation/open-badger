@@ -13,6 +13,7 @@ from torch.utils.data import Dataset, Subset
 from open_badger.config import load_training_config
 from open_badger.data import (
     OUTCOMES_RELATIVE_PATH,
+    AnchorFrameDataset,
     DatasetMetadata,
     LatentCache,
     LatentWindowDataset,
@@ -134,6 +135,9 @@ def prepare_training_data(
     else:
         validation_episodes = split_validation(data_config, candidates, outcomes, records)
     latent_settings = latent_options(data_config, model_config, full) if data_config.get("latents") else None
+    anchor_settings = anchor_options(data_config, model_config) if data_config.get("anchors") else None
+    if latent_settings is not None and anchor_settings is not None:
+        raise ValueError("data.latents and data.anchors are alternatives: set one.")
 
     def wrap(dataset: Any) -> Dataset:
         if not value_config:
@@ -142,6 +146,11 @@ def prepare_training_data(
             return LatentWindowDataset(
                 dataset, outcomes, value_config, config=return_config,
                 terminal_frames=terminal_frames, records=records, **latent_settings,
+            )
+        if anchor_settings is not None:
+            return AnchorFrameDataset(
+                dataset, outcomes, value_config, config=return_config,
+                terminal_frames=terminal_frames, records=records, **anchor_settings,
             )
         return ReturnLabeledDataset(
             dataset, outcomes, value_config, config=return_config, terminal_frames=terminal_frames
@@ -202,6 +211,13 @@ def latent_options(
         "columns": read_frame_columns(dataset.root, ("observation.state", "action")),
         "task_names": list((model_config.get("input", {}) or {}).get("task_names") or []),
         "load_future": float(settings.get("loss_weight", 0.0)) > 0,
+    }
+
+def anchor_options(data_config: Mapping[str, Any], model_config: Mapping[str, Any]) -> dict[str, Any]:
+    """Keyword arguments for ``AnchorFrameDataset``, shared by the train and validation sets."""
+    return {
+        "anchor_stride": int(data_config["anchors"]["stride"]),
+        "task_names": list((model_config.get("input", {}) or {}).get("task_names") or []),
     }
 
 def split_validation(

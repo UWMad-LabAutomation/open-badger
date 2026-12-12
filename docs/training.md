@@ -13,6 +13,7 @@ A job in `configs/training/` names a model file, a data file and a fine-tuning s
 | `vla/molmoact2.yaml` | MolmoAct2 supervised fine-tuning (`configs/data/lerobot.yaml`) |
 | `critics/recap/qwen3.5-2b.yaml` | RECAP critic on Qwen3.5-2B |
 | `critics/image/dinov2.yaml`, `critics/image/vjepa2.yaml` | Pooled single-frame image critics |
+| `critics/image/resnet18.yaml` | ResNet-18 `V(s)` critic under the conditions of `jepa-critic-1`: same data, anchors, split, return setup, batch, epochs and snapshots |
 | `critics/latent/q_critic.yaml` | Reference 17-task Q critic: penalty 1200, support [-2400, 0], batch 32, validation every 500. Keep it unchanged for reproducibility. |
 | `critics/latent/factorized.yaml` | Factorized critic, action conditioned. Support [0, 1050] steps, batch 64 x 2, best snapshot by validation return MAE at C=1200 |
 | `critics/latent/state_value.yaml` | The final action-free `V(s)` critic, plain loss ([experiments](experiments.md#final-state-value-critic)) |

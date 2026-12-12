@@ -1,0 +1,71 @@
+# ResNet-18 state-value critic (resnet18_image_critic), a reproduction of verl-vla's RECAP value network: one ImageNet ResNet-18
+# shared by all cameras (pooled 512-d features), concatenated with the raw robot state, Linear(256)-LayerNorm-GELU fusion and a
+# single Linear to 201 return classes. Optimizer settings are verl-vla's (AdamW, weight decay 0.01, betas 0.9/0.999, clip 1.0,
+# constant rate, lr 1e-4); the forward pass runs under bf16 autocast. The task is not an input.
+
+model:
+  name: resnet18_image_critic
+  checkpoint:
+    source: huggingface
+    repo_id: microsoft/resnet-18
+    revision: null
+
+runtime:
+  device: cuda:0
+  requires_grad: true
+  backend: torch
+  dtype: float32
+
+training:
+  epochs: 5
+  max_steps: null
+  gradient_accumulation_steps: 2
+  seed: 42
+
+  checkpointing:
+    save_every_steps: 366
+    keep_last_n: 2
+    resume_from: null
+
+  validation:
+    every_steps: 305
+
+  logging:
+    every_steps: 3
+
+value:
+  num_bins: 201
+  step_penalty: 1.0
+  failure_penalty: 1050.0
+  max_episode_length: 1050
+
+input:
+  image_size: [224, 224]
+  fusion_hidden_dim: 256
+  autocast_bf16: true
+  task_names: [CloseBlenderLid, CloseFridge, CloseToasterOvenDoor, CoffeeSetupMug,
+               OpenCabinet, OpenDrawer, OpenStandMixerHead, PickPlaceCounterToCabinet,
+               PickPlaceCounterToStove, PickPlaceDrawerToCounter, PickPlaceSinkToCounter,
+               PickPlaceToasterToCounter, SlideDishwasherRack, TurnOffStove,
+               TurnOnElectricKettle, TurnOnMicrowave, TurnOnSinkFaucet]
+
+finetuning:
+  selected_strategy: full_finetune
+
+  optimizer:
+    learning_rate: 1.0e-4
+    betas: [0.9, 0.999]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    grad_clip_norm: 1.0
+
+  scheduler:
+    type: constant
+
+  strategies:
+    full_finetune:
+      train_mode: full
+
+    # Frozen encoder: only the fusion layer and the value head train.
+    head_only:
+      train_mode: head

@@ -1,5 +1,6 @@
-"""Datasets: LeRobot reading, return labels, the latent cache, episode provenance and dataset preparation."""
+"""Datasets: LeRobot reading, return labels, anchor frames, the latent cache, episode provenance and dataset preparation."""
 
+from .anchors import AnchorFrameDataset
 from .latents import (
     LatentCache,
     LatentWindowDataset,
@@ -29,6 +30,7 @@ from .returns import (
 from .schema import DatasetMetadata, FeatureMetadata
 
 __all__ = [
+    "AnchorFrameDataset",
     "DatasetMetadata",
     "FeatureMetadata",
     "LatentCache",

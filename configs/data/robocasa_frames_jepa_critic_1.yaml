@@ -1,0 +1,47 @@
+# Camera frames at the anchors of robocasa_latents_jepa_critic_1.yaml, for the ResNet-18 critic.
+#
+# Same episodes, split and anchors as the jepa-critic-1 run: datasets/robocasa-atomic-17, the split that keeps the 150 VLA
+# post-training episodes out of critic training (badger critic-split --reserve), human demonstrations kept, every 16th labeled
+# frame of each episode as an anchor, every validation anchor scored, validation grouped by task and source. Each sample is the
+# anchor frame itself: one frame per camera and the robot state at that frame, with no history and no action chunk.
+
+source:
+  backend: local
+  dataset_id: local
+  revision: null
+  root: datasets/robocasa-atomic-17
+  episodes: null
+  outcomes_path: null
+  video_backend: null
+  download_videos: true
+
+# Fixed test episodes (the reserved VLA episodes among them) and train-only q01/q99.
+split:
+  path: datasets/robocasa-atomic-17/meta/critic_split_jepa_critic_1.json
+
+anchors:
+  stride: 16
+
+validation:
+  split: valid
+  frame_stride: 1
+  group_by: task_source
+
+features:
+  image_keys:
+    - observation.images.robot0_agentview_left
+    - observation.images.robot0_agentview_right
+    - observation.images.robot0_eye_in_hand
+
+sampling:
+  action_horizon: 0
+  observation_history_steps: 1
+  tolerance_s: 1.0e-4
+
+loader:
+  batch_size: 64
+  num_workers: 6
+  shuffle: true
+  pin_memory: true
+  persistent_workers: true
+  drop_last: false

@@ -10,6 +10,7 @@ listed in [changes.md](changes.md); they are no longer registered.
 | `recap_critic` | `RECAPCritic` | `models/critics/recap.py` |
 | `dinov2_image_critic` | `DINOv2ImageCritic` | `models/critics/image.py` |
 | `vjepa_image_critic` | `VJEPAImageCritic` | `models/critics/image.py` |
+| `resnet18_image_critic` | `ResNet18ImageCritic` | `models/critics/resnet.py` |
 | `latent_critic` | `LatentCritic` | `models/critics/latent.py` |
 | `factorized_latent_critic` | `FactorizedLatentCritic` | `models/critics/latent.py` |
 
@@ -88,6 +89,26 @@ trained, and checkpoints hold only those tensors), `full_finetune`, and `head_on
 - Strategies: `full` trains the encoder and the head; `head` freezes the encoder.
 
 The V-JEPA variant is `image` in `configs/models/critics/vjepa2.1-vitb.yaml` (about 80M parameters).
+
+## ResNet-18 critic
+
+`resnet18_image_critic` (`ResNet18ImageCritic`, `models/critics/resnet.py`) is verl-vla's RECAP value network on the
+`ImageCritic` base. It is the single-frame baseline for the latent critic.
+
+- One ImageNet ResNet-18 (`microsoft/resnet-18`, 224 px, plain bilinear resize) is shared by every camera. Each camera
+  is encoded on its own call, so BatchNorm statistics are per camera, to a 512-d pooled feature.
+- The camera features and the raw robot state go through `Linear(256) -> LayerNorm -> GELU` and one linear layer to
+  the return classes. The task is not an input, and there is no state history or action chunk.
+- The loss, return classes and validation metrics are the shared critic's. Evaluation also reports the per-phase
+  errors, so the critic is scored by `badger evaluate value` exactly like the latent critic.
+- Optimizer settings are verl-vla's: AdamW at 1e-4, weight decay 0.01, gradient clip 1.0, constant rate, bf16 autocast.
+  `full_finetune` trains the whole network and `head_only` freezes the ResNet.
+- Its data is `AnchorFrameDataset` (`data/anchors.py`): the anchor frames of the latent critic as camera frames plus
+  state, selected by `data.anchors.stride` in place of `data.latents`.
+
+`configs/training/critics/image/resnet18.yaml` trains it under the conditions of the `jepa-critic-1` run: the same
+episodes, split, anchors, return setup, batch 64 x 2, five epochs, seed 42, validation cadence and snapshots. Only
+the network, its learning rate and its schedule differ.
 
 ## Latent critics
 

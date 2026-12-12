@@ -24,6 +24,8 @@ class ImageCritic(ValueCritic):
     image_mean = (0.485, 0.456, 0.406)
     image_std = (0.229, 0.224, 0.225)
     default_image_size = 224
+    # Antialiased bilinear resizing, unless a reproduction needs the plain interpolation of its source.
+    resize_antialias = True
     strategy_modes = ("full", "head")
 
     def load_encoder(self, checkpoint_config: Mapping[str, Any]) -> nn.Module:
@@ -37,6 +39,10 @@ class ImageCritic(ValueCritic):
     def encode(self, pixel_values: torch.Tensor) -> torch.Tensor:
         """Pool ``[N, 3, H, W]`` normalized images into ``[N, camera_feature_dim]`` features."""
         raise NotImplementedError(f"{type(self).__name__} must implement encode().")
+
+    def build_head(self, features_in: int, value_config: Mapping[str, Any]) -> None:
+        """Create ``self.value_head`` (and any layers before it) on the ``features_in`` concatenated camera features."""
+        self.value_head = self._make_value_head(features_in, value_config)
 
     def build_network(self) -> None:
         """Load the encoder, apply the strategy's freezing and build the value head."""
@@ -69,7 +75,7 @@ class ImageCritic(ValueCritic):
             raise ValueError(f"{type(self).__name__} requires a model.checkpoint mapping.")
         self.encoder = self.load_encoder(checkpoint_config)
         feature_dim = self.camera_feature_dim(self.encoder)
-        self.value_head = self._make_value_head(len(self.image_keys) * feature_dim, value_config)
+        self.build_head(len(self.image_keys) * feature_dim, value_config)
         self.value_softmax = nn.Softmax(dim=-1)
         self.register_buffer(
             "_image_mean", torch.tensor(self.image_mean).view(1, 3, 1, 1), persistent=False
@@ -99,7 +105,7 @@ class ImageCritic(ValueCritic):
             frames = frames.float() / 255.0 if frames.dtype == torch.uint8 else frames.float()
             if tuple(frames.shape[-2:]) != self.image_size:
                 frames = nn.functional.interpolate(
-                    frames, size=self.image_size, mode="bilinear", antialias=True,
+                    frames, size=self.image_size, mode="bilinear", antialias=self.resize_antialias,
                     align_corners=False,
                 )
             frames = (frames.clamp(0.0, 1.0) - self._image_mean) / self._image_std

@@ -11,6 +11,7 @@ from .critics import (
     ImageCritic,
     LatentCritic,
     RECAPCritic,
+    ResNet18ImageCritic,
     ValueCritic,
     VJEPAImageCritic,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "ModelRegistry",
     "MolmoAct2",
     "RECAPCritic",
+    "ResNet18ImageCritic",
     "VJEPAImageCritic",
     "ValueCritic",
 ]
