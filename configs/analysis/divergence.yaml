@@ -8,7 +8,6 @@ job: configs/experiments/divergence/autonomous_original_split.yaml
 output_root: outputs/divergence
 
 # Stages run when --stage is not given; every stage can also be run alone and resumes from its files.
-# `verify` compares against the earlier six-task audit (outputs/token_divergence), which is not part of this repository.
 stages: [visual, state, joint, cohort, temporal, reference, plots, report]
 
 task_set: all17

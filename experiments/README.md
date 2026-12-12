@@ -21,4 +21,4 @@ Steps 3 and 4 do not feed the VLA experiments. The onsets they produce are commi
 | [04-divergence-analysis](04-divergence-analysis/README.md) | `outputs/divergence` | Fig. 3, Table 2 |
 | [05-advantage-labels](05-advantage-labels/README.md) | `outputs/advantage_labels/advantage_labels.parquet` | 06 |
 | [06-vla-post-training](06-vla-post-training/README.md) | GR00T checkpoints on S3 | 07 |
-| [07-sim-evaluation](07-sim-evaluation/README.md) | `outputs/sim/eval/report.md` | Table 3 |
+| [07-sim-evaluation](07-sim-evaluation/README.md) | `outputs/sim/eval-1/report.md` | Table 3 |
