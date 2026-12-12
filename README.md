@@ -1,62 +1,66 @@
 # Open Badger
 
-Open Badger trains robot policies and the value critics that score them. Two tracks are active:
+Code for *Predictive Distributional Value Estimation for Offline VLA Post-Training* (CS 839). It trains a value
+critic on frozen V-JEPA 2.1 latents of RoboCasa kitchen episodes, turns the critic into offline advantage labels,
+post-trains GR00T N1.5 with them (SL, RECAP, RECAP+) and evaluates the policies in the RoboCasa simulator on
+recorded scenes. Every experiment of the paper is a command listed below.
 
-- **VLA fine-tuning**: supervised fine-tuning of MolmoAct2 on LeRobot datasets.
-- **Value critics**: RECAP-style distributional critics over frozen V-JEPA 2.1 latents (the more developed
-  track). They feed offline advantage labels for advantage-conditioned policy post-training.
+## Reproduce the paper
 
-## Documentation
+Work through the folders in order. Each README lists its inputs, the exact commands, the outputs and where the
+paper's numbers come from.
 
-| Topic | Document |
-|---|---|
-| Models: registry, MolmoAct2, RECAP, image and latent critics, return conventions, loss weighting | [docs/models.md](docs/models.md) |
-| Training: configs, data preparation, running and resuming, metrics, evaluation, sweeps, cloud jobs | [docs/training.md](docs/training.md) |
-| Analysis: latent distances, outcome divergence, offline advantage labels | [docs/analysis.md](docs/analysis.md) |
-| GR00T N1.5 post-training (SL, RECAP, RECAP+), advantage thresholds, simulation evaluation plan | [docs/groot.md](docs/groot.md) |
-| Experiments: status, results, open questions and the final state-value critic | [docs/experiments.md](docs/experiments.md) |
-| What the 2026-12 refactor renamed, moved and removed | [docs/changes.md](docs/changes.md) |
-| Tests | [tests/README.md](tests/README.md) |
-| API reference (classes and functions) | `doxygen Doxyfile` on a host with doxygen (it is not in the image), then open `docs/api/html/index.html` |
+| Step | Folder | Where it runs | Paper |
+|---|---|---|---|
+| 0 | [experiments/00-environment](experiments/00-environment/README.md): the three Docker images, AWS setup | local, AWS | |
+| 1 | [experiments/01-data](experiments/01-data/README.md): RoboCasa data, splits, VLA subset, latent cache | local (CPU, then GPU) | |
+| 2 | [experiments/02-final-critic](experiments/02-final-critic/README.md): the final V-JEPA state-value critic | local GPU | Table 1 |
+| 3 | [experiments/03-critic-experiments](experiments/03-critic-experiments/README.md): scaling sweeps, action ablation, divergence weighting, ResNet-18 baseline | local GPU | Fig. 2, Table 1 |
+| 4 | [experiments/04-divergence-analysis](experiments/04-divergence-analysis/README.md): outcome divergence and onsets | local GPU | Fig. 3, Table 2 |
+| 5 | [experiments/05-advantage-labels](experiments/05-advantage-labels/README.md): advantage labels and thresholds | local GPU | |
+| 6 | [experiments/06-vla-post-training](experiments/06-vla-post-training/README.md): GR00T SL, RECAP, RECAP+ | **SageMaker** | |
+| 7 | [experiments/07-sim-evaluation](experiments/07-sim-evaluation/README.md): replay gate and policy evaluation | **SageMaker** | Table 3 |
 
-## Quick start
+Steps 2 to 5 need one GPU with up to 16 GB of memory. Step 1 needs about 20 GB of downloaded data and 255 GB for the
+latent cache. Steps 6 and 7 use SageMaker `ml.g6e` instances (one L40S).
 
-```bash
-./container.sh build                                   # CUDA development image (open-badger:dev)
-./container.sh run badger train --help     # every training option
-./container.sh run badger train --config configs/training/critics/latent/state_value.yaml \
-  --checkpoint-dir outputs/checkpoints/my-run
+## Configs
+
+All settings live in [configs/](configs/README.md): one master config per model, one for the data, and a small
+override file per experiment. Nothing is set on the command line that the paper's result depends on.
+
+## Layout
+
+```text
+configs/               Master configs, experiment overrides, analysis and SageMaker settings
+experiments/           One README per paper experiment (start here)
+src/open_badger/       The `badger` command and everything behind it
+  models/              Value critics: latent (V-JEPA), ResNet-18; base classes
+  data/                RoboCasa conversion, return labels, splits, latent cache
+  training/            Training loop, checkpoints, sweeps
+  evaluation/          Critic evaluation
+  analysis/            Outcome divergence and advantage labels
+  groot/               GR00T N1.5 post-training: SL, RECAP, RECAP+
+  sim/                 Recorded-scene simulation: replay gate, rollouts, success statistics
+  launch/              SageMaker job specs
+tools/docker/          The three Dockerfiles
+tools/aws/             ECR push and credentials helpers
+docs/                  Reference: models, training, analysis
+tests/                 CPU tests
 ```
 
-The container mounts the repository, keeps the Hugging Face cache in `.cache/huggingface` and forwards
-`WANDB_API_KEY`, `HF_TOKEN` and `OPEN_BADGER_*`. Tests run on the CPU:
+`badger --help` lists every command. Run the tests on the CPU:
 
 ```bash
 docker run --rm --entrypoint python -v $PWD:/workspace/open-badger -w /workspace/open-badger \
   -e PYTHONPATH=/workspace/open-badger/src -e CUDA_VISIBLE_DEVICES= open-badger:dev -m pytest -q tests
 ```
 
-## Repository layout
+## Reference
 
-```text
-configs/
-├── models/{vla,critics}/      Model files (a file can hold named variants)
-├── data/                      Dataset, sampling and DataLoader settings
-├── training/                  Jobs: vla/, critics/{recap,image,latent}/, critics/latent/experiments/
-├── sweeps/                    Sequential experiment sweeps
-├── analysis/                  distances.yaml, divergence.yaml, advantages.yaml
-└── launch/                    SageMaker settings
-src/open_badger/cli.py         The `badger` command: every workflow as a subcommand
-src/open_badger/
-├── config.py                  Job composition (model and data files, variants, overrides)
-├── models/                    base.py (registry), vla/, critics/ (recap, image, latent, layers, weighting), vjepa.py
-├── data/                      LeRobot reading, return labels, latent cache, provenance, RoboCasa conversion, splits
-├── training/                  Training loop, datasets, checkpointing, run manifest, run driver, sweeps, audit
-├── evaluation/                Critic loading, metrics, value, factorized and action-sensitivity evaluations
-├── analysis/                  common.py, distances/, divergence/, advantages/
-├── groot/                     GR00T N1.5 SL, RECAP and RECAP+: subset, labels, objectives, trainer
-├── launch/                    SageMaker job specs and the cloud job CLI
-└── logging/                   Console, TensorBoard and W&B logging
-tests/                         CPU contract tests, mirroring src/open_badger
-tools/                         Docker image, AWS helpers
-```
+| Topic | Document |
+|---|---|
+| Models, return conventions, loss weighting | [docs/models.md](docs/models.md) |
+| Training CLI, checkpoints, resuming, metrics, sweeps, cloud jobs | [docs/training.md](docs/training.md) |
+| Divergence and advantage-label methods | [docs/analysis.md](docs/analysis.md) |
+| Tests | [tests/README.md](tests/README.md) |

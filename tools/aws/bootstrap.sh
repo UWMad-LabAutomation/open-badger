@@ -9,7 +9,7 @@
 #       Print setup notes for running ./container.sh on a bare EC2 GPU instance.
 #
 # Not covered here (create them in the console/CLI): the S3 bucket, the SageMaker IAM role,
-# and the service quota "ml.g6e.xlarge for training job usage". Put the resulting values
+# and the service quota "ml.g6e.2xlarge for training job usage". Put the resulting values
 # in configs/launch/sagemaker.yaml.
 
 set -euo pipefail

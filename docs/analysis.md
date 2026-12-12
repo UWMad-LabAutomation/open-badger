@@ -1,65 +1,16 @@
 # Analysis
 
-Three studies over the 17-task RoboCasa latent cache, in `open_badger.analysis`. Each one has a config in
-`configs/analysis/` and a thin script. None of them trains anything or changes a critic, checkpoint, reward or
-latent. Helpers shared by all three are in `analysis/common.py`: per-task episode plans, JSON output, plotting,
-camera frames and device setup.
+Two studies over the 17-task RoboCasa latent cache, in `open_badger.analysis`. Each has a config in `configs/analysis/`
+and a thin script. Neither trains anything or changes a critic, checkpoint, reward or latent. Helpers shared by both
+are in `analysis/common.py`. How to run them for the paper: [04](../experiments/04-divergence-analysis/README.md) and
+[05](../experiments/05-advantage-labels/README.md).
 
-| Study | Package | Script | Config | Output |
+| Study | Package | Command | Config | Output |
 |---|---|---|---|---|
-| Pairwise latent distances | `analysis/distances/` | `badger analyze distances` | `distances.yaml` | `outputs/latent_analysis/` |
-| Outcome divergence | `analysis/divergence/` | `badger analyze divergence` | `divergence.yaml` | `outputs/all_episode_divergence/` |
+| Outcome divergence | `analysis/divergence/` | `badger analyze divergence` | `divergence.yaml` | `outputs/divergence/` |
 | Offline advantage labels | `analysis/advantages/` | `badger analyze advantages` | `advantages.yaml` | `outputs/advantage_labels/` |
 
-Plots need matplotlib, which comes with the `analysis` extra of the image (`./container.sh build`). Without it,
-the computing stages still run. Output written from docker is root-owned. Every command below uses this prefix:
-
-```bash
-D="docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --entrypoint python \
-  -v $PWD:/workspace/open-badger -w /workspace/open-badger \
-  -e HF_HOME=/workspace/open-badger/.cache/huggingface -e WANDB_API_KEY open-badger:dev"
-```
-
-## Latent distances
-
-When do successful and failed trajectories separate in the frozen V-JEPA 2.1 latents?
-
-- **Data.** Training-pool episodes only: the `train` split minus the fixed test split, restricted by the data
-  config's `source_filter`. Task set `six` is the original six-task critic selection, taken from the 17-task dataset
-  (1,381 training episodes). `all17` is every task (3,923 episodes).
-- **Representation.** The whole cached clip, flattened: 3 cameras x 512 tokens x 768 channels = 1,179,648 values.
-  There is no pooling, projection or normalization.
-- **Distance.** `D[i, j] = mean(|z_i - z_j|)` between all episodes of one task still active at the same frame
-  (stride 16).
-  - Exact and symmetric, with FP32 accumulation. Self-pairs are excluded.
-  - Computed tiled or with `torch.cdist(p=1)`; the `[N, N, d]` tensor is never built.
-  - The first 4 x 4 distances of each frame are recomputed in float64. If the relative error exceeds
-    `max_relative_error` (1e-5), `method: auto` switches from `cdist` to `tiled`, and the other methods stop.
-- **Metrics** (leave-one-episode-out):
-  - per observation (`observations.csv`): neighbor outcome fractions for k in 5, 10, 20, 50, nearest
-    success and failure distances, and the signed separation `(d_failure - d_success) / (d_failure + d_success)`;
-  - per timestep (`timesteps.csv`): distance distributions, kNN AUROC, balanced accuracy, and neighbor agreement
-    with its lift over the class prior;
-  - per episode (`episodes.csv`): candidate divergence and recovery frames.
-- A timestep is `suitable` only with at least `min_per_class` (5) episodes of each outcome. Otherwise its
-  discrimination metrics are NaN.
-- **Outputs.** `distances/<Task>/t<frame>.npz`, `metrics/<Task>/`, `plots/<Task>/`, `comparisons/<Task>/` (camera
-  frames of selected pairs) and `runs/<label>/` (consolidated tables and macro curves). Distances are saved per
-  task and frame, so a run resumes at the first missing frame and `all17` reuses the six-task files.
-
-```bash
-$D -m open_badger analyze distances --stage benchmark --tasks OpenCabinet   # time one frame, both methods
-$D -m open_badger analyze distances                                         # six tasks: distances, metrics, plots, W&B
-$D -m open_badger analyze distances --task-set all17
-$D -m open_badger analyze distances --stage metrics                         # tables and plots from saved distances
-```
-
-Other flags: `--tasks`, `--device`, `--method cdist|tiled|auto`, `--timestep`, `--no-plots`, `--no-comparisons`,
-`--no-wandb`. On the GPU, `cdist` takes 0.30 s per frame for the largest case (231 episodes), with a relative
-error of 7.8e-8. The distances of all 17 tasks take about 90 s.
-
-Episodes come from different kitchens and nothing is normalized, so scene differences can swamp outcome
-differences. Records carry `layout_id` and `style_id`; the divergence study restricts pairs by layout.
+Plots need matplotlib, which comes with the `analysis` extra of the dev image. Without it, the computing stages still run.
 
 ## Outcome divergence
 
@@ -97,44 +48,32 @@ population.
   channel is the divergence onset that the critics use.
 - **Cohorts.** Rollouts still active at each end frame, followed over every frame up to it.
 
-Stages: `verify`, `benchmark`, `visual`, `state`, `joint`, `cohort`, `temporal`, `reference`, `plots` and
-`report`. Each one resumes from its saved files. `verify` checks that the `train` set reproduces the earlier
-six-task audit in `outputs/token_divergence`.
+Stages: `benchmark`, `visual`, `state`, `joint`, `cohort`, `temporal`, `reference`, `plots` and `report`. Each one
+resumes from its saved files.
 
 ```bash
-$D -m open_badger analyze divergence                    # every configured stage
-$D -m open_badger analyze divergence --stage plots report
-$D -m open_badger analyze divergence --tasks OpenDrawer --frames 0 16 32   # smoke run
+badger analyze divergence                    # every configured stage
+badger analyze divergence --stage plots report
+badger analyze divergence --tasks OpenDrawer --frames 0 16 32   # smoke run
 ```
 
 Output per set: `<set>/{visual,state,joint}/<task>/tNNNNN.npz`, `<set>/temporal/*.csv`, `<set>/reference/` and
-`<set>/plots/`. Shared files: `cohort/`, `report/`, `episodes.json` and `verify.json`.
+`<set>/plots/`. Shared files: `cohort/`, `report/` and `episodes.json`.
 
 ## Offline advantage labels
 
-Scores every anchor chunk of every episode with a state-value critic and an action-conditioned one, for
+Scores every anchor chunk of the configured episodes (`episodes:`, the VLA subset) with a value critic, for
 advantage-conditioned VLA post-training.
 
 - **`counts`** (no critic): episodes and chunks per task, split, source and outcome.
-- **`infer`** (GPU): the values of every anchor.
-  - The action-free critic gives `V(s)` directly.
-  - The action-conditioned critic gives `Q(s, a)` with the recorded chunk. Its `V(s)` is the mean of Q over
-    `marginalization.samples` recorded chunks of other episodes of the same task, drawn from any frame (`_any`)
-    or from the nearest anchor frame (`_frame`).
-- **`labels`**: `A(t) = R + V(t+n) - V(t)` with `n = advantage.n_step`, terminal rewards and zero terminal values.
-  Each chunk also gets its divergence phase and its loss weight (`chunk_weights`: before, crossing, after or no
-  onset). Written to `advantage_labels.parquet` with the split.
-- **`analyze`**:
-  - distributions of train against held-out advantages (memorization);
-  - value quality and outcome separation after the onset;
-  - temporal profiles, noise, and agreement between critics.
-- **`curves`**: value and advantage curves over camera frames, for a held-out success and failure of each
-  configured task.
+- **`infer`** (GPU): `V(s)` of every anchor from each action-free critic of `critics:`. An action-conditioned critic is
+  rejected.
+- **`labels`**: `A(t) = R + V(t+n) - V(t)` with `n = advantage.n_step`, terminal rewards and zero terminal values. Each
+  chunk also gets its divergence phase and its loss weight (`chunk_weights`: before, crossing, after or no onset).
+  Written to `advantage_labels.parquet` with the split.
+- **`analyze`**: distributions of train against held-out advantages (memorization); value quality and outcome separation
+  after the onset; temporal profiles and noise.
+- **`curves`**: value and advantage curves over camera frames, for a held-out success and failure of each configured task.
 
-```bash
-$D -m open_badger analyze advantages --stages counts
-$D -m open_badger analyze advantages --stages infer labels analyze curves
-```
-
-Modules: `nstep.py` (the n-step math, chunk phases and the action pool), `labels.py` (`counts`, `infer`, `labels`),
+Modules: `nstep.py` (the n-step math and chunk phases), `labels.py` (`counts`, `infer`, `labels`),
 `report.py` (`analyze`), `curves.py` and `run.py`.

@@ -3,7 +3,7 @@
 # only for that one run (nothing is left behind in your shell to expire later).
 #
 #   tools/aws/run.sh badger cloud follow <job-name>
-#   tools/aws/run.sh badger cloud sagemaker --submit --follow -- --max-updates 50
+#   tools/aws/run.sh badger cloud groot --config configs/launch/groot_1gpu.yaml --submit --follow
 #
 # Needs a current `aws login` (or other CLI credentials) on the host.
 

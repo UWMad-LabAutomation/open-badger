@@ -6,106 +6,56 @@ limit, logging and resuming.
 
 ## Configs
 
-A job in `configs/training/` names a model file, a data file and a fine-tuning strategy:
+A training job (`configs/experiments/critic/*.yaml`) names a model master, a data master and the overrides of one
+experiment; see [configs/README.md](../configs/README.md) for the layout, the `extends` mechanism and the table of
+paper experiments. Composition (`open_badger.config.load_training_config`):
 
-| Job | What it is |
-|---|---|
-| `vla/molmoact2.yaml` | MolmoAct2 supervised fine-tuning (`configs/data/lerobot.yaml`) |
-| `critics/recap/qwen3.5-2b.yaml` | RECAP critic on Qwen3.5-2B |
-| `critics/image/dinov2.yaml`, `critics/image/vjepa2.yaml` | Pooled single-frame image critics |
-| `critics/image/resnet18.yaml` | ResNet-18 `V(s)` critic under the conditions of `jepa-critic-1`: same data, anchors, split, return setup, batch, epochs and snapshots |
-| `critics/latent/q_critic.yaml` | Reference 17-task Q critic: penalty 1200, support [-2400, 0], batch 32, validation every 500. Keep it unchanged for reproducibility. |
-| `critics/latent/factorized.yaml` | Factorized critic, action conditioned. Support [0, 1050] steps, batch 64 x 2, best snapshot by validation return MAE at C=1200 |
-| `critics/latent/state_value.yaml` | The final action-free `V(s)` critic, plain loss ([experiments](experiments.md#final-state-value-critic)) |
-| `critics/latent/experiments/q_critic_penalty600.yaml` | Q critic at penalty 600, support [-1650, 0], batch 64 x 2, schedule scaled to the larger batch |
-| `critics/latent/experiments/q_critic_droid.yaml` | Q critic on the 40-episode DROID set (384 px cache, one task) |
-| `critics/latent/experiments/factorized_state_only.yaml` | The factorized critic with `use_actions: false` |
-| `critics/latent/experiments/state_value_divergence_weighted.yaml` | `V(s)` with the onset-ramp loss weighting |
+- `model.config` and `data.config` are paths relative to the job file.
+- `model.overrides` and `data.overrides` are deep-merged on top of the masters. Mappings merge key by key; lists are
+  replaced; `null` replaces a mapping.
+- `model.strategy` picks the fine-tuning strategy of the master (`full_finetune` by default).
 
-Composition (`open_badger.config.load_training_config`):
-
-- `model.variant`: a model file may hold shared settings plus named `variants`. `vjepa2.1-vitb.yaml` has
-  `image` (the pooled image critic) and `latent` (the latent critics). The latent critics' transformer settings are
-  in the model config's `latent` block.
-- `model.overrides` and `data.overrides` are deep-merged on top of the model and data files. Lists are replaced, not
-  merged. This lets one variant serve several jobs, which differ by a few lines.
-- Relative `config:` paths are resolved from the job file.
-
-Settings shared by the RoboCasa latent critics (`configs/data/robocasa_latents.yaml` and
-`vjepa2.1-vitb.yaml`):
-
-- 256 px, cameras `robot0_agentview_left/right` and `robot0_eye_in_hand`.
-- Anchor stride 16, history of 4 frames at 0.2 s, 16 actions.
-- AdamW, lr 3e-4, betas 0.9/0.95, weight decay 0.01, gradient clip 1.0, cosine schedule, 5 epochs.
+Settings shared by the critics are in the masters: 256 px, cameras `robot0_agentview_left/right` and
+`robot0_eye_in_hand`, anchor stride 16, a history of 4 frames at 0.2 s, 16 actions, AdamW, lr 3e-4, cosine schedule,
+5 epochs.
 
 ### Source filter
 
-`data.source_filter` (`sources: [rollout]`, `policy_prefixes: [gr00t]`) keeps human demonstrations out of the critic
-data. Training, the sweep runner and the analyses drop non-matching episodes from train, validation and test
-(`open_badger.data.excluded_episodes`).
+`data.source_filter` (`sources: [rollout]`, `policy_prefixes: [gr00t]`) keeps human demonstrations out of the data. The
+critic masters set it to `null` (every source); only the divergence study's job sets it. Training, the sweep runner and the
+analyses drop non-matching episodes from train, validation and test (`open_badger.data.excluded_episodes`).
 
-- Remaining episodes keep their split assignment. `meta/critic_split.json` is not rewritten, and its q01/q99
-  statistics still include humans.
+- Remaining episodes keep their split assignment; `meta/critic_split.json` is not rewritten.
 - A missing or unknown `source` or `policy` raises an error instead of being guessed.
-- `--all-sources`, or deleting the key, trains on every source. Checkpoints from before the filter (including
-  `A_100`) saw human demonstrations.
+- `--all-sources` (on `badger evaluate value` and the analyses) ignores the filter.
 
 ## Data preparation
 
-A LeRobot dataset from Hugging Face or disk. This adds missing state and action quantile statistics without
-modifying the source:
+Conversion, splits, the VLA subset and the latent cache are step-by-step in
+[experiments/01-data](../experiments/01-data/README.md). Facts the other documents rely on:
 
-```bash
-./container.sh run badger prepare-dataset --backend local --dataset-id local --data-root <dir>
-./container.sh run badger prepare-outcomes --data-root <dir>    # meta/episode_outcomes.json from results.json
-```
-
-RoboCasa, 17 tasks, from the `pretrain_atomic` release (one `<Task>/lerobot` directory per task, LeRobot v2.1):
-
-```bash
-# convert to v3.0, merge, write outcomes (CPU; output is root-owned when written from docker)
-./container.sh run badger convert-robocasa --source datasets/robocasa/pretrain_atomic --output datasets/robocasa-atomic-17
-# fixed test split and train-only q01/q99 (refuses to overwrite without --force)
-./container.sh run badger critic-split --root datasets/robocasa-atomic-17
-# latent cache (GPU, about 255 GB at 256 px)
-./container.sh run badger encode-latents --config configs/training/critics/latent/q_critic.yaml
-```
-
-About the data:
-
-- **Size.** 4,852 episodes and 2,456,658 frames, human demonstrations plus GR00T rollouts. 1,449 episodes fail,
-  all of them rollouts (29.9%). The longest labeled episode is 1,050 frames.
-- **Test split.** 444 episodes (10%, seed 0, stratified by task, source and outcome), stored in
-  `meta/critic_split.json` with the train-only statistics. Never change it after a run has used it.
-- **Validation.** The dataset's own `valid` split (485 episodes), grouped as `<task>/<outcome>`, or
-  `<task>/<source>/<outcome>` when sources are mixed.
-- **Anchors.** One per 16 frames of the labeled part: 93,547 train, 11,482 validation and 10,732 test.
-- **Cache.** BF16 latents `[3 cameras, 512 tokens, 768]` per clip, in `datasets/robocasa-atomic-17-vjepa256`.
-  `LatentCache.check` compares cameras, history, anchor stride and horizon, but **not** image size. A size mismatch
-  shows up as a shape error on the first batch.
-- Regenerate the cache only when the encoder input changes (image size, cameras, history, stride, horizon).
-  Everything else reads from it.
-
-Windows of the MolmoAct2 path never cross episode boundaries. Out-of-episode steps are clamped to the episode edge
-and flagged in `<key>_is_pad`. Batches come from a standard `DataLoader` with a seeded per-epoch shuffle over all
-frames.
+- **Size.** 4,852 episodes and 2,456,658 frames, human demonstrations plus GR00T rollouts. 1,449 episodes fail, all of
+  them rollouts. The longest labeled episode is 1,050 frames.
+- **Validation.** The dataset's own `valid` split (485 episodes), grouped as `<task>/<source>/<outcome>`, or `<task>`
+  when `validation.group_by: task`.
+- **Cache.** BF16 latents `[3 cameras, 512 tokens, 768]` per clip. `LatentCache.check` compares cameras, history,
+  anchor stride and horizon, but **not** image size; a size mismatch shows up as a shape error on the first batch.
+  Regenerate the cache only when the encoder input changes.
+- A dataset is read through LeRobot; `meta/episode_outcomes.json` is written by `badger convert-robocasa`.
 
 ## Running
 
 ```bash
-docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --entrypoint python \
-  -v $PWD:/workspace/open-badger -w /workspace/open-badger \
-  -e HF_HOME=/workspace/open-badger/.cache/huggingface -e WANDB_API_KEY \
-  open-badger:dev -m open_badger train --config configs/training/critics/latent/factorized.yaml \
-  --checkpoint-dir outputs/checkpoints/my-run --wandb --wandb-run-name my-run
+$BADGER train --config configs/experiments/critic/jepa_state_value.yaml \
+  --checkpoint-dir outputs/checkpoints/jepa_state_value --wandb --wandb-run-name jepa_state_value
 ```
+
+(`$BADGER` is defined in [00-environment](../experiments/00-environment/README.md).)
 
 - **Use a unique `--checkpoint-dir` for every run.** The default path,
   `outputs/checkpoints/<model>/<dataset>/<strategy>`, is shared by runs of the same model.
 - Data loader workers pass whole batches through shared memory. Batch 64 with both clips is about 0.3 GB, so 4
   workers need `--shm-size` of at least 4g.
-- Smoke tests: `--vla-smoke-test` runs a one-batch forward and loss. `--vla-inference-smoke-test` runs a one-batch
-  action prediction.
 - `badger audit` (same arguments) prints trainable parameters, precision, optimizer groups and model
   inputs before a run, without a forward pass.
 
@@ -128,7 +78,7 @@ docker run --rm --runtime=nvidia --memory=18g --memory-swap=18g --shm-size=4g --
     seed, sampling config and the `value` block. Changing any of them blocks the resume, even an
     evaluation-only change to `failure_penalty`.
 - **Run manifest.** `run_manifest.json` is written next to the checkpoints before training starts
-  (`training/manifest.py`). It records:
+  (`training/checkpointing.py`). It records:
   - the resolved model and data configs, and the return config;
   - parameter counts (total, trainable, per module) and the normalization statistics;
   - the training and validation episode ids, with counts by task, source and outcome, and the anchor counts;
@@ -157,16 +107,13 @@ Validation metrics are filed so that the headline losses stand alone:
 | Metric | Meaning |
 |---|---|
 | `loss_q` | Cross-entropy of the return distribution |
-| `loss_duration`, `loss_outcome` | Duration cross-entropy and failure BCE (factorized) |
 | `loss_pred`, `loss_pred_weighted` | Future-latent L1, and the same multiplied by its weight |
 | `loss_total` | The full training objective, evaluated with dropout off |
 | `accuracy` | Exact match of the argmax bin |
 | `mean_abs_bin_error`, `expected_abs_bin_error` | Bin distance of the argmax bin and of the expected bin |
-| `expected_return_mae` | Mean absolute error of the expected return. For the factorized critic it is reconstructed at the default `C`. |
+| `expected_return_mae` | Mean absolute error of the expected return |
 | `normalized_return_mae`, `support_normalized_return_mae` | MAE divided by the mean absolute true return, or by the width of the return support |
 | `pred_success_mass`, `true_success_rate` | Probability mass above `-failure_penalty`, and the actual success rate |
-| `expected_duration_mae` | Duration error in steps (factorized) |
-| `outcome_accuracy`, `brier`, `mean_pred_failure_prob`, `actual_failure_rate` | Failure head quality and calibration (factorized) |
 | `<phase>_<metric>` | Metric over the pre, transition or post-divergence anchors (critics with onsets) |
 | `grad_qp_*`, `grad_norm_*`, `grad_cos_*`, `grad_ratio_*` | Gradient diagnostics between objectives, global and per block |
 
@@ -181,31 +128,18 @@ the item's absolute `index`. The index is stable under episode selection, shuffl
 
 ## Evaluation
 
-The evaluation commands run on the GPU, against a checkpoint directory, on `--split valid` or `--split test`
-(`open_badger.evaluation`):
-
-```bash
-badger evaluate value --config <job.yaml> --checkpoint <dir>/best --split valid
-badger evaluate factorized --config <job.yaml> --checkpoint <dir>/best --split test --wandb
-badger evaluate sensitivity --config <job.yaml> --checkpoint <dir>/best --split test --wandb
-```
-
-- **`value`.** Unweighted scores per task, timestep, source, outcome and divergence phase, plus the gap between
-  train and held-out.
-- **`factorized`.** Duration, failure, a failure-penalty sweep and advantages. Advantages run only when a
-  state-value source is given: `--state-critic-config` with `--state-critic-checkpoint`, and/or
-  `--marginal-samples N`.
-- **`sensitivity`.** How much the outputs move when only the actions are swapped for recorded chunks of other
-  episodes of the same task.
-- Reports are JSON files in the checkpoint folder. A later `best/` snapshot replaces that folder, so pass
-  `--output` while training is still running.
+`badger evaluate value` scores a checkpoint on `--split valid` or `--split test` (`open_badger.evaluation`): unweighted
+cross-entropy and expected-return error per task, timestep, source, outcome and divergence phase, plus the gap between
+train and held-out anchors. Reports are files in `<checkpoint>/evaluation-<split>/` (override with `--output-dir`; a later
+`best/` snapshot replaces that folder, so set it while training is still running). See
+[experiments/02-final-critic](../experiments/02-final-critic/README.md).
 
 ## Sweeps
 
-`badger sweep` (`training/sweep_runner.py`) runs the experiments of `configs/sweeps/critic_scaling.yaml` one
+`badger sweep` (`training/sweep_runner.py`) runs the experiments of `configs/experiments/critic/scaling.yaml` one
 after another, each in its own `badger train` process. All of them use:
 
-- the Q critic at failure penalty 1050, support [-2100, 0] in 201 bins;
+- the action-conditioned critic of `jepa_action_conditioned.yaml` at failure penalty 1050, support [-2100, 0] in 201 bins;
 - batch 64 x 2, learning rate 3e-4, prediction weight 10, five epochs;
 - the 256 px cache and seed 42.
 
@@ -218,7 +152,7 @@ The config's `require` block fails planning if a composed job drifts from that.
   always included, and validation uses only their episodes.
 - The test split is never in any list, and planning checks that train, validation and test are disjoint.
 - Each experiment writes `job.yaml`, `train.log`, `status.json` and `checkpoints/` under
-  `outputs/sweeps/critic_scaling/<id>/`, and its manifest under `manifests/<id>.json`.
+  `outputs/critic_scaling/<id>/`, and its manifest under `manifests/<id>.json`.
 - `results.csv` and `results.json` are rebuilt after every experiment. They hold the best and final validation
   metrics, episode and anchor counts, updates, best step and run time. `plan_mismatches` lists any difference
   between the planned and the reported counts.
@@ -236,21 +170,18 @@ logged and the sweep goes on; the exit code is 1 at the end.
 
 ## Cloud jobs
 
-`badger cloud` (`launch/jobs.py`) is a dry run unless you pass `--submit`, which costs money.
-
-1. Push the image: `AWS_REGION=... ECR_REPO=open-badger tools/aws/bootstrap.sh ecr-push`.
-2. Fill in `configs/launch/sagemaker.yaml`: region, role, image URI and bucket. The default instance is
-   `ml.g6e.xlarge` (one 48 GB L40S) with managed spot training.
-3. Stage the dataset: `badger cloud stage-data --dataset-dir datasets/<name> --s3-uri s3://<bucket>/<prefix> --submit`.
-4. Preview with `badger cloud sagemaker -- --max-updates 500`, then add `--submit`. Follow the job with
-   `badger cloud follow <job>`.
-
-Notes:
+`badger cloud` (`launch/jobs.py`) is a dry run unless you pass `--submit`, which costs money. Subcommands: `stage-data`
+(upload a dataset directory to S3), `groot` (GR00T post-training), `sim`
+(replay gate and policy evaluation) and `follow` (stream a running job). The settings are in `configs/launch/`
+([sagemaker.yaml](../configs/launch/sagemaker.yaml) is the master the others extend). The paper's cloud steps are
+[06](../experiments/06-vla-post-training/README.md) and [07](../experiments/07-sim-evaluation/README.md); the images and AWS
+setup are in [00-environment](../experiments/00-environment/README.md).
 
 - The code ships as an S3 tarball unpacked over the image, so code changes need no image rebuild.
-- Checkpoints sync to S3, and a restarted spot job resumes from them.
+- Checkpoints sync to S3, and a restarted job resumes from them.
 - SageMaker environment variables, `WANDB_API_KEY` included, are visible in the console.
-- The launcher is tested only with fake AWS clients. CHTC submission is not implemented.
+- The critics are trained locally: the latent cache is not carried to SageMaker. The launcher is tested only with fake
+  AWS clients.
 
 ## Limitations and gotchas
 
