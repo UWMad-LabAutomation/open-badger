@@ -6,6 +6,7 @@ would do and makes no AWS calls unless ``--submit`` is passed.
   badger cloud stage-data --dataset-dir datasets/<name> --s3-uri s3://bucket/path
   badger cloud sagemaker --config configs/launch/sagemaker.yaml -- --max-updates 500
   badger cloud groot -- --max-steps 20          # SL, RECAP and RECAP+ in parallel, one GPU each
+  badger cloud sim --config configs/launch/sim_gate.yaml   # simulation replay gate, then configs/launch/sim.yaml
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from typing import Any
 from open_badger.launch.sagemaker import (
     build_environment,
     build_groot_job_request,
+    build_sim_job_request,
     build_training_job_request,
     groot_input_files,
     job_s3_uris,
@@ -32,11 +34,13 @@ from open_badger.launch.sagemaker import (
     missing_fields,
     package_code,
     redact,
+    sim_input_files,
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_LAUNCH_CONFIG = REPOSITORY_ROOT / "configs/launch/sagemaker.yaml"
 DEFAULT_GROOT_LAUNCH_CONFIG = REPOSITORY_ROOT / "configs/launch/groot.yaml"
+DEFAULT_SIM_LAUNCH_CONFIG = REPOSITORY_ROOT / "configs/launch/sim.yaml"
 
 ClientFactory = Callable[..., Any]
 LOG_GROUP = "/aws/sagemaker/TrainingJobs"
@@ -110,11 +114,16 @@ def submit_sagemaker(
     environment = build_environment(
         config, job_name, host_environment=host_environment, git_sha=git_sha(REPOSITORY_ROOT)
     )
-    groot = args.command == "groot"
-    build_request = build_groot_job_request if groot else build_training_job_request
-    request = build_request(config, job_name=job_name, extra_args=args.train_args, environment=environment)
+    if args.command == "sim":
+        request = build_sim_job_request(config, job_name=job_name, root=REPOSITORY_ROOT, extra_args=args.train_args, environment=environment)
+        inputs = sim_input_files(config, REPOSITORY_ROOT)
+    elif args.command == "groot":
+        request = build_groot_job_request(config, job_name=job_name, extra_args=args.train_args, environment=environment)
+        inputs = groot_input_files(config, REPOSITORY_ROOT)
+    else:
+        request = build_training_job_request(config, job_name=job_name, extra_args=args.train_args, environment=environment)
+        inputs = {}
     missing = missing_fields(config)
-    inputs = groot_input_files(config, REPOSITORY_ROOT) if groot else {}
     missing += [f"input file {path}" for path in inputs.values() if not path.is_file()]
     wandb_enabled = bool((config.get("wandb") or {}).get("enabled"))
     if wandb_enabled and "WANDB_API_KEY" not in environment:
@@ -251,6 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, summary, default_config, extra in (
         ("sagemaker", "Submit a SageMaker training job.", DEFAULT_LAUNCH_CONFIG, "badger train"),
         ("groot", "Submit the GR00T job: SL, RECAP and RECAP+ in parallel, one GPU each.", DEFAULT_GROOT_LAUNCH_CONFIG, "groot_job"),
+        ("sim", "Submit the simulation replay gate or policy evaluation.", DEFAULT_SIM_LAUNCH_CONFIG, "sim_job"),
     ):
         submit = commands.add_parser(name, help=summary)
         submit.add_argument("--config", type=Path, default=default_config)

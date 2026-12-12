@@ -9,6 +9,8 @@
 #   ./container.sh run badger train
 #   ./container.sh build --groot      # GR00T post-training image (open-badger:groot)
 #   ./container.sh run --groot badger groot train --mode sl
+#   ./container.sh build --sim        # simulation image on top of open-badger:groot (open-badger:sim)
+#   ./container.sh run --sim badger sim gate
 
 set -euo pipefail
 
@@ -19,7 +21,7 @@ CONTAINER_NAME="${OPEN_BADGER_CONTAINER:-open-badger-dev}"
 BUILD_PLATFORM="${OPEN_BADGER_PLATFORM:-}"
 
 usage() {
-    echo "Usage: $0 {build|run} [--groot] [command...]" >&2
+    echo "Usage: $0 {build|run} [--groot|--sim] [command...]" >&2
     echo "Environment: OPEN_BADGER_IMAGE, OPEN_BADGER_CONTAINER, OPEN_BADGER_PLATFORM" >&2
 }
 
@@ -36,6 +38,11 @@ if [[ "${1:-}" == "--groot" ]]; then
     DEFAULT_IMAGE="open-badger:groot"
     DOCKERFILE="$ROOT_DIR/tools/docker/Dockerfile.groot"
     CONTAINER_NAME="${OPEN_BADGER_CONTAINER:-open-badger-groot}"
+elif [[ "${1:-}" == "--sim" ]]; then
+    shift
+    DEFAULT_IMAGE="open-badger:sim"
+    DOCKERFILE="$ROOT_DIR/tools/docker/Dockerfile.sim"
+    CONTAINER_NAME="${OPEN_BADGER_CONTAINER:-open-badger-sim}"
 fi
 IMAGE_NAME="${OPEN_BADGER_IMAGE:-$DEFAULT_IMAGE}"
 

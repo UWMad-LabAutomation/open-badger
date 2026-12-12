@@ -1,0 +1,55 @@
+# Simulation evaluation image: the GR00T image (policy inference) plus RoboCasa 1.0.0, robosuite 1.5.2 and MuJoCo 3.3.1 with
+# the kitchen assets, rendering headless through EGL. robosuite is pinned to a master commit, not the v1.5.2 tag (see below).
+#   docker build -f tools/docker/Dockerfile.groot -t open-badger:groot .
+#   docker build -f tools/docker/Dockerfile.sim -t open-badger:sim .
+#
+# The data was collected with RoboCasa 0.5.1, which was never published; 1.0.0 (the first public release with these tasks)
+# is the closest. `badger sim gate` measures whether it reproduces the recorded episodes.
+
+ARG BASE_IMAGE=open-badger:groot
+FROM ${BASE_IMAGE}
+
+ENV MUJOCO_GL=egl \
+    PYOPENGL_PLATFORM=egl \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics \
+    ROBOCASA_ROOT=/opt/robocasa \
+    ROBOSUITE_ROOT=/opt/robosuite
+
+ARG ROBOCASA_COMMIT=0c81ff9
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libegl1 libgl1 libglvnd0 libgles2 libosmesa6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /usr/share/glvnd/egl_vendor.d \
+    && printf '{"file_format_version":"1.0.0","ICD":{"library_path":"libEGL_nvidia.so.0"}}\n' > /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+
+# RoboCasa and its assets first, so changing robosuite or the Python packages below does not download the assets again.
+RUN git clone https://github.com/robocasa/robocasa.git "$ROBOCASA_ROOT" \
+    && git -C "$ROBOCASA_ROOT" checkout "$ROBOCASA_COMMIT"
+COPY tools/docker/fetch_robocasa_assets.py /tmp/fetch_robocasa_assets.py
+RUN python /tmp/fetch_robocasa_assets.py "$ROBOCASA_ROOT/robocasa" && rm -rf /root/.cache/huggingface
+
+# robosuite master at "Robocasa dev" (2026-02-11): still versioned 1.5.2, three commits after the tag. RoboCasa 1.0.0 needs its
+# load_model_on_init argument, and it adds the mobile-base JOINT_VELOCITY controller the recorded data uses.
+ARG ROBOSUITE_COMMIT=6c10ef24a4bb52f59199976125060ce793470e6e
+RUN git clone https://github.com/ARISE-Initiative/robosuite.git "$ROBOSUITE_ROOT" \
+    && git -C "$ROBOSUITE_ROOT" checkout "$ROBOSUITE_COMMIT"
+
+# RoboCasa asserts numpy 2.2.5 and MuJoCo 3.3.1 at import, as the official evaluation environment had them. Its lerobot,
+# tianshou and teleoperation dependencies (and robosuite's optional mink controller) are only used by dataset conversion,
+# data collection and IK scripts.
+RUN pip install numpy==2.2.5 numba==0.61.2 scipy==1.15.3 mujoco==3.3.1 h5py lxml termcolor imageio \
+    && pip install --no-deps -e "$ROBOSUITE_ROOT" \
+    && pip install --no-deps -e "$ROBOCASA_ROOT"
+
+# Fails the build if the simulator or the policy stack does not import with these versions.
+RUN python -c "import numpy, mujoco, robosuite, robocasa; from robocasa.wrappers.gym_wrapper import RoboCasaGymEnv; \
+from gr00t.model.policy import Gr00tPolicy; print('numpy', numpy.__version__, 'mujoco', mujoco.__version__, 'robosuite', robosuite.__version__)"
+
+WORKDIR /workspace/open-badger
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+COPY configs/ ./configs/
+RUN pip install --no-deps -e .
+
+CMD ["bash"]

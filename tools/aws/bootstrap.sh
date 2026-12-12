@@ -3,7 +3,8 @@
 #
 #   AWS_REGION=us-east-1 ECR_REPO=open-badger tools/aws/bootstrap.sh ecr-push
 #       Create the ECR repository if needed, then build, tag and push the image.
-#       With OPEN_BADGER_IMAGE_TAG=groot it builds and pushes the GR00T image (container.sh build --groot).
+#       With OPEN_BADGER_IMAGE_TAG=groot it builds and pushes the GR00T image (container.sh build --groot); with
+#       OPEN_BADGER_IMAGE_TAG=sim the simulation image, which builds on the local open-badger:groot image.
 #   tools/aws/bootstrap.sh ec2-notes
 #       Print setup notes for running ./container.sh on a bare EC2 GPU instance.
 #
@@ -35,6 +36,7 @@ ecr_push() {
         | run docker login --username AWS --password-stdin "$registry"
     build_flags=()
     [[ "$IMAGE_TAG" == "groot" ]] && build_flags=(--groot)
+    [[ "$IMAGE_TAG" == "sim" ]] && build_flags=(--sim)
     OPEN_BADGER_IMAGE="open-badger:$IMAGE_TAG" run "$ROOT_DIR/container.sh" build "${build_flags[@]}"
     run docker tag "open-badger:$IMAGE_TAG" "$uri"
     run docker push "$uri"

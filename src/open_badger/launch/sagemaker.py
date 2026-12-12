@@ -282,6 +282,81 @@ def build_groot_job_request(
     )
 
 
+SIM_ENTRYPOINT_SCRIPT = (
+    f"set -euo pipefail; cd {IMAGE_ROOT}; rm -rf src/open_badger configs; "
+    f'tar -xzf {CODE_ARCHIVE} -C {IMAGE_ROOT}; exec python3 -m open_badger.launch.sim_job "$@"'
+)
+
+
+def _sim_settings(config: Mapping[str, Any], root: str | Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    sim = dict(config.get("sim", {}) or {})
+    evaluation = yaml.safe_load((Path(root) / str(sim.get("config", "configs/evaluation/sim.yaml"))).read_text(encoding="utf-8"))
+    return sim, evaluation
+
+
+def sim_policies(config: Mapping[str, Any], root: str | Path) -> list[str]:
+    """The policies a sim job evaluates (none for the gate)."""
+    sim, evaluation = _sim_settings(config, root)
+    if sim.get("mode", "eval") == "gate":
+        return []
+    return [str(p) for p in sim.get("policies") or evaluation["policies"]]
+
+
+def build_sim_args(config: Mapping[str, Any], root: str | Path, extra_args: Sequence[str] = ()) -> list[str]:
+    """``sim_job`` arguments: the evaluation config, the mode and the policies."""
+    sim, _ = _sim_settings(config, root)
+    args = ["--config", str(sim.get("config", "configs/evaluation/sim.yaml")), "--mode", str(sim.get("mode", "eval"))]
+    policies = sim_policies(config, root)
+    if policies:
+        args += ["--policies", *policies]
+    if sim.get("workers") is not None:
+        args += ["--workers", str(sim["workers"])]
+    args += [str(arg) for arg in extra_args]
+    return args
+
+
+def sim_input_files(config: Mapping[str, Any], root: str | Path) -> dict[str, Path]:
+    """Local files of the ``inputs`` channel: the scene manifest (eval only)."""
+    sim, evaluation = _sim_settings(config, root)
+    if sim.get("mode", "eval") == "gate":
+        return {}
+    return {"scenes.json": Path(root) / str(evaluation["scenes"]["manifest"])}
+
+
+def sim_policy_channels(config: Mapping[str, Any], root: str | Path) -> dict[str, str]:
+    """One input channel per evaluated policy with an S3 checkpoint, named after the policy."""
+    _, evaluation = _sim_settings(config, root)
+    channels = {}
+    for name in sim_policies(config, root):
+        uri = evaluation["policies"][name].get("checkpoint")
+        if uri is not None:
+            if not str(uri).startswith("s3://"):
+                raise ValueError(f"Policy {name}: a cloud job needs an s3:// checkpoint, got {uri!r}.")
+            channels[name] = str(uri).rstrip("/") + "/"
+    return channels
+
+
+def build_sim_job_request(
+    config: Mapping[str, Any],
+    *,
+    job_name: str,
+    root: str | Path,
+    extra_args: Sequence[str] = (),
+    environment: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """The ``CreateTrainingJob`` request of the simulation gate or evaluation."""
+    channels = {"inputs": job_s3_uris(config, job_name)["inputs"] + "/"} if sim_input_files(config, root) else {}
+    channels.update(sim_policy_channels(config, root))
+    return build_training_job_request(
+        config,
+        job_name=job_name,
+        environment=environment,
+        entrypoint=["bash", "-c", SIM_ENTRYPOINT_SCRIPT, "sim"],
+        arguments=build_sim_args(config, root, extra_args),
+        extra_channels=channels,
+    )
+
+
 def redact(request: Mapping[str, Any]) -> dict[str, Any]:
     """Copy of the request with secret environment values hidden, for printing."""
     redacted = dict(request)
