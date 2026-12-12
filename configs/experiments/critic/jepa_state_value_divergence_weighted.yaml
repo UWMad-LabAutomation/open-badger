@@ -1,0 +1,23 @@
+# State-value critic with divergence-weighted value supervision, on the original split. The value cross-entropy of an anchor is
+# weighted by its task and frame: 0.25 before onset - 16, rising linearly to 1 at onset + 16, 1 afterwards; tasks without an onset
+# weigh 1. Loss: mean(weight * value cross-entropy) / mean weight + 10 * prediction loss. Evaluation is always unweighted.
+# The second snapshot, best_post_divergence, minimizes the mean |expected bin - target bin| of autonomous anchors after each
+# task's divergence window.
+#   badger train --config configs/experiments/critic/jepa_state_value_divergence_weighted.yaml --checkpoint-dir outputs/checkpoints/jepa_state_value_divergence_weighted
+
+model:
+  config: ../../models/latent_critic.yaml
+  overrides:
+    supervision_weighting:
+      profile: onset_ramp
+      # Weight before the onset window.
+      min_weight: 0.25
+    training:
+      checkpointing:
+        extra_best_metrics:
+          best_post_divergence: val_autonomous/post_expected_abs_bin_error
+data:
+  config: ../../data/robocasa_latents.yaml
+  overrides:
+    split:
+      path: datasets/robocasa-atomic-17/meta/critic_split.json

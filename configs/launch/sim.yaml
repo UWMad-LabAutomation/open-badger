@@ -1,24 +1,15 @@
-# SageMaker evaluation of the GR00T policies on recorded scenes (badger cloud sim): each policy runs the manifest's 80 scenes
-# per task (outputs/sim/scenes.json from `badger sim scenes`), one policy after another, on one L40S. Checkpoints are the
+# Policy evaluation on recorded scenes (badger cloud sim --config configs/launch/sim.yaml): each policy runs the manifest's 80
+# scenes per task (outputs/sim/scenes.json from `badger sim scenes`), one policy after another, on one L40S. Checkpoints are the
 # policies' S3 prefixes in configs/evaluation/sim.yaml, mounted as input channels named after the policies. Results sync to
 # <checkpoints>/sim/ as they are written, so a restarted job resumes. Dry run unless --submit is passed.
+extends: sagemaker.yaml
 
-region: us-east-1
-role_arn: arn:aws:iam::817210751739:role/OpenBadgerSageMakerRole
 image_uri: 817210751739.dkr.ecr.us-east-1.amazonaws.com/open-badger:sim
 
 # 1 x L40S, 8 vCPUs: 4 environment workers, each with its own policy copy (about 6 GB of GPU memory each).
-instance_type: ml.g6e.2xlarge
-instance_count: 1
 volume_size_gb: 300
-max_runtime_seconds: 43200
-
-spot:
-  enabled: false
 
 s3:
-  bucket: matt-open-badger-817210751739
-  prefix: open-badger
   dataset_uri: s3://matt-open-badger-817210751739/open-badger/groot/datasets/
 
 sim:
@@ -28,5 +19,3 @@ sim:
 
 wandb:
   enabled: false
-
-environment: {}

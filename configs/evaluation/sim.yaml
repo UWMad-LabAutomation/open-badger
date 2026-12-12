@@ -61,5 +61,5 @@ policies:
     checkpoint: s3://matt-open-badger-817210751739/open-badger/jobs/groot-run-2/checkpoints/recap_plus/checkpoint-500/
     indicator: positive
 
-training_config: configs/training/vla/groot.yaml
+training_config: configs/models/groot_n1_5.yaml
 output_dir: outputs/sim

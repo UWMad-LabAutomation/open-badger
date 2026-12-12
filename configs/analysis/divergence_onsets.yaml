@@ -1,0 +1,30 @@
+# Divergence onsets of the 17 tasks: the first sustained divergence frame of the training-set 75% visual / 25% proprioceptive
+# joint channel (`badger analyze divergence`: outputs/divergence/train/temporal/temporal_joint.csv, complete/alpha=0.75,
+# first_sustained_frame). null: no sustained divergence. Fragment: extended by the critic masters.
+#
+# With profile `uniform` (the default) the onsets only define the pre / transition / post phases of the validation metrics:
+# the loss weights every anchor 1. Profile `onset_ramp` also weights the loss (see experiments/critic/jepa_state_value_divergence_weighted.yaml).
+
+supervision_weighting:
+  profile: uniform
+  normalization: global_mean
+  # Width of the transition window around each onset (phase boundaries onset +- 16).
+  ramp_frames: 32
+  onsets:
+    CloseBlenderLid: 208
+    CloseFridge: null              # no sustained divergence
+    CloseToasterOvenDoor: null     # no sustained divergence
+    CoffeeSetupMug: 128
+    OpenCabinet: 144
+    OpenDrawer: 224
+    OpenStandMixerHead: null       # no sustained divergence
+    PickPlaceCounterToCabinet: 32
+    PickPlaceCounterToStove: 128
+    PickPlaceDrawerToCounter: null # onset estimate unstable (sustained 480, reliable 272, 208 on all episodes)
+    PickPlaceSinkToCounter: 160
+    PickPlaceToasterToCounter: 112
+    SlideDishwasherRack: null      # no sustained divergence
+    TurnOffStove: 208
+    TurnOnElectricKettle: 80
+    TurnOnMicrowave: null          # no sustained divergence
+    TurnOnSinkFaucet: null         # no sustained divergence

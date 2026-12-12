@@ -1,34 +1,29 @@
-# Offline n-step advantage labels for advantage-conditioned VLA post-training (badger analyze advantages).
-# Scores every anchor chunk of every episode with both critics. Nothing is trained.
+# MASTER CONFIG: offline n-step advantage labels for advantage-conditioned VLA post-training (paper Section VI).
+#   badger analyze advantages --stages infer labels
+# Scores every anchor chunk of the VLA post-training episodes with the final state-value critic. Nothing is trained.
 
 output_dir: outputs/advantage_labels
 
 # Training job whose data, anchors, task order and divergence onsets (supervision_weighting.onsets) define the universe.
-job: configs/training/critics/latent/state_value.yaml
+job: configs/experiments/critic/jepa_state_value.yaml
 # Data config of the critic being scored (its split defines train/valid/test of the labels).
-data_config: configs/data/robocasa_latents_jepa_critic_1.yaml
+data_config: configs/data/robocasa_latents.yaml
 
 # Score only the episodes of this VLA post-training manifest (null scores every episode).
 episodes: outputs/groot/subset.json
 
 critics:
-  # jepa-critic-1: same uniform action-free V(s) config retrained on the split that reserves the VLA post-training episodes;
-  # best autonomous-validation return MAE snapshot (step 1525; validation cross-entropy is lowest there and overfits afterwards).
+  # The final critic (experiments/critic/jepa_state_value.yaml), trained on the split that reserves the VLA post-training
+  # episodes: its best autonomous-validation return MAE snapshot (step 1525; validation cross-entropy is lowest there and
+  # overfits afterwards).
   state_value:
-    kind: state
-    config: configs/training/critics/latent/state_value.yaml
-    checkpoint: outputs/checkpoints/jepa-critic-1/latent_critic/local/full_finetune/best_autonomous
+    config: configs/experiments/critic/jepa_state_value.yaml
+    checkpoint: outputs/checkpoints/jepa_state_value/latent_critic/local/full_finetune/best_autonomous
 
 advantage:
   n_step: 16
   # Half-width of the "no signal" band of the advantage, in return units (one return bin is 10.5).
   near_zero: 10.5
-
-marginalization:
-  samples: 8
-  seed: 0
-  # Sources whose recorded chunks form the action pool.
-  pool_sources: [rollout]
 
 # Loss weight of the advantage-conditioned flow-matching term by chunk position relative to the task's divergence onset.
 chunk_weights:

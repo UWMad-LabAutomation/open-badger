@@ -1,0 +1,8 @@
+# The ResNet-18 baseline under the conditions of the final critic: same data, split, anchors, return setup, batch, epochs,
+# validation and snapshots. What differs is the network and its recipe (lr 1e-4 constant, frames and state instead of latents).
+#   badger train --config configs/experiments/critic/resnet18_state_value.yaml --checkpoint-dir outputs/checkpoints/resnet18_state_value --num-workers 3
+
+model:
+  config: ../../models/resnet18_critic.yaml
+data:
+  config: ../../data/robocasa_frames.yaml

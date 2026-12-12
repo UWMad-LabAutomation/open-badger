@@ -1,0 +1,11 @@
+# The same state-value critic on the original split (3,923 / 485 / 444 episodes, no episodes reserved for the VLA). Used for the
+# action ablation and as the base of the divergence-weighted critic; its best-autonomous checkpoint is at step 2,135.
+#   badger train --config configs/experiments/critic/jepa_state_value_original_split.yaml --checkpoint-dir outputs/checkpoints/jepa_state_value_original_split
+
+model:
+  config: ../../models/latent_critic.yaml
+data:
+  config: ../../data/robocasa_latents.yaml
+  overrides:
+    split:
+      path: datasets/robocasa-atomic-17/meta/critic_split.json

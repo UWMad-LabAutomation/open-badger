@@ -1,35 +1,33 @@
-# SageMaker training-job settings for badger cloud. Required values left null
-# are shown as placeholders in dry runs and rejected on --submit.
+# MASTER CONFIG of every SageMaker job (badger cloud ...). groot.yaml, sim.yaml and the rest extend this file and
+# override only what differs. Required values left null are shown as placeholders in dry runs and rejected on --submit.
+#
+#   badger cloud groot  --config configs/launch/groot.yaml        GR00T SL, RECAP, RECAP+ in parallel (4 GPUs)
+#   badger cloud groot  --config configs/launch/groot_1gpu.yaml   the same three runs back to back on one GPU
+#   badger cloud sim    --config configs/launch/sim_gate.yaml     replay gate of the simulation image
+#   badger cloud sim    --config configs/launch/sim.yaml          policy evaluation on recorded scenes
 
 region: us-east-1
 role_arn: arn:aws:iam::817210751739:role/OpenBadgerSageMakerRole  # SageMaker assumes this (S3 + ECR access)
-image_uri: 817210751739.dkr.ecr.us-east-1.amazonaws.com/open-badger:dev  # from tools/aws/bootstrap.sh ecr-push
+# Pushed with: ECR_REPO=open-badger OPEN_BADGER_IMAGE_TAG=<tag> tools/aws/bootstrap.sh ecr-push
+image_uri: 817210751739.dkr.ecr.us-east-1.amazonaws.com/open-badger:dev
 
-# One NVIDIA L40S (48 GB) with 8 vCPUs (video decoding is CPU-heavy). Training is
-# single-GPU, so multi-GPU sizes (g6e.12xlarge and up) would leave cards idle. Needs a
-# service quota for "ml.g6e.2xlarge for training job usage" (or spot training usage).
+# One NVIDIA L40S (48 GB) with 8 vCPUs (video decoding is CPU-heavy). Needs a service quota for
+# "ml.g6e.2xlarge for training job usage".
 instance_type: ml.g6e.2xlarge
 instance_count: 1
 volume_size_gb: 200
 max_runtime_seconds: 43200
 
-# Managed spot training is cheaper and resumes from the S3 checkpoints after interruption
-# (the job name doubles as the stable W&B run id).
+# On-demand by default; managed spot resumes from the S3 checkpoints after an interruption.
 spot:
-  enabled: false   # on-demand for the probe; set true (and check spot quota) for long runs
+  enabled: false
   max_wait_seconds: 86400
 
 s3:
   bucket: matt-open-badger-817210751739
   prefix: open-badger
   # Dataset directory uploaded with `badger cloud stage-data`.
-  dataset_uri: s3://matt-open-badger-817210751739/open-badger/datasets/droid-box/
-
-training:
-  config: configs/training/critics/recap/qwen3.5-2b.yaml
-  # Extra badger train arguments; empty trains for the model config's epochs. Pass
-  # `--max-updates 50` after `--` on the command line for a short probe.
-  args: []
+  dataset_uri: null
 
 wandb:
   enabled: true

@@ -1,4 +1,8 @@
-# RoboCasa atomic tasks for the latent Q critic: anchor windows over cached V-JEPA latents.
+# MASTER CONFIG: the 17-task RoboCasa data as anchor windows over cached V-JEPA latents (for latent_critic.yaml), in the
+# configuration of the final critic (jepa-critic-1).
+#
+# Pipeline that produces what this file reads: badger convert-robocasa -> datasets/robocasa-atomic-17, badger critic-split
+# --reserve -> the split below, badger encode-latents -> the latent cache.
 
 source:
   backend: local
@@ -10,24 +14,26 @@ source:
   video_backend: null
   download_videos: true
 
-# Only autonomous GR00T rollouts: human demonstrations are removed from training, validation and
-# test. Episodes without a known source and policy raise. Remove this block to include humans.
-source_filter:
-  sources: [rollout]
-  policy_prefixes: [gr00t]
+# Which episodes enter training, validation and test. null keeps every source: human demonstrations and autonomous rollouts.
+# {sources: [rollout], policy_prefixes: [gr00t]} keeps the autonomous GR00T rollouts only.
+source_filter: null
 
-# Fixed test episodes and train-only q01/q99 (badger critic-split).
+# Fixed test episodes and train-only state quantiles. critic_split_jepa_critic_1.json keeps the 150 VLA post-training episodes
+# out of critic training (badger critic-split --reserve); critic_split.json is the original split (3,923 / 485 / 444).
 split:
-  path: datasets/robocasa-atomic-17/meta/critic_split.json
+  path: datasets/robocasa-atomic-17/meta/critic_split_jepa_critic_1.json
 
 latents:
   cache_dir: datasets/robocasa-atomic-17-vjepa256
+  # One training sample per 16th labeled frame of each episode.
   anchor_stride: 16
 
+# Held-out episodes: those the outcomes file marks `valid`; every validation anchor is scored. Groups are reported per task and
+# source (human / rollout, success / failure) and pooled over autonomous-only and human-only episodes. group_by: task reports per task.
 validation:
   split: valid
   frame_stride: 1
-  group_by: task
+  group_by: task_source
 
 features:
   image_keys:
@@ -42,7 +48,7 @@ sampling:
   tolerance_s: 1.0e-4
 
 loader:
-  batch_size: 32
+  batch_size: 64
   num_workers: 4
   shuffle: true
   pin_memory: true

@@ -1,30 +1,11 @@
-# SageMaker replay gate of the simulation image (badger cloud sim --config configs/launch/sim_gate.yaml): rebuilds recorded
-# scenes, replays their actions and compares states, camera frames and success with the recording. No policy. Run this
-# before configs/launch/sim.yaml. Dry run unless --submit is passed.
+# Replay gate of the simulation image (badger cloud sim --config configs/launch/sim_gate.yaml): rebuilds recorded scenes, replays
+# their actions and compares states, camera frames and success with the recording. No policy. Run this before sim.yaml.
+extends: sim.yaml
 
-region: us-east-1
-role_arn: arn:aws:iam::817210751739:role/OpenBadgerSageMakerRole
-image_uri: 817210751739.dkr.ecr.us-east-1.amazonaws.com/open-badger:sim  # ECR_REPO=open-badger OPEN_BADGER_IMAGE_TAG=sim tools/aws/bootstrap.sh ecr-push
-
-# One L40S: the gate needs its EGL rendering, not its compute.
-instance_type: ml.g6e.2xlarge
-instance_count: 1
+# The gate needs the L40S's EGL rendering, not its compute.
 volume_size_gb: 100
 max_runtime_seconds: 3600
 
-spot:
-  enabled: false
-
-s3:
-  bucket: matt-open-badger-817210751739
-  prefix: open-badger
-  dataset_uri: s3://matt-open-badger-817210751739/open-badger/groot/datasets/
-
 sim:
-  config: configs/evaluation/sim.yaml
   mode: gate
-
-wandb:
-  enabled: false
-
-environment: {}
+  policies: null

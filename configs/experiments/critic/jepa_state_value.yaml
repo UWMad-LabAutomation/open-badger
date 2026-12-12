@@ -1,0 +1,8 @@
+# The final critic (jepa-critic-1): the action-free V-JEPA state-value critic on the split that keeps the 150 VLA post-training
+# episodes out of training. Every setting is the master's; this file only names the pair.
+#   badger train --config configs/experiments/critic/jepa_state_value.yaml --checkpoint-dir outputs/checkpoints/jepa_state_value
+
+model:
+  config: ../../models/latent_critic.yaml
+data:
+  config: ../../data/robocasa_latents.yaml

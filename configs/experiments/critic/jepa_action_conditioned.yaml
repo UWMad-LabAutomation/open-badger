@@ -1,0 +1,21 @@
+# The action-conditioned critic Q(s, a) on the original split: the state-value critic plus 16 action tokens. Validation is
+# grouped by task only. Base job of the data-scaling sweeps (configs/experiments/critic/scaling.yaml); its full-data run (A_100) is
+# the action-ablation reference.
+#   badger train --config configs/experiments/critic/jepa_action_conditioned.yaml --checkpoint-dir outputs/checkpoints/jepa_action_conditioned
+
+model:
+  config: ../../models/latent_critic.yaml
+  overrides:
+    input:
+      use_actions: true
+    training:
+      checkpointing:
+        # Validation has no autonomous / human groups, so only the overall snapshot exists.
+        extra_best_metrics: null
+data:
+  config: ../../data/robocasa_latents.yaml
+  overrides:
+    split:
+      path: datasets/robocasa-atomic-17/meta/critic_split.json
+    validation:
+      group_by: task

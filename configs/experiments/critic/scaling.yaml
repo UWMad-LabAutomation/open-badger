@@ -1,0 +1,72 @@
+# Critic data scaling (paper Fig. 2), run back to back by badger sweep.
+#   badger sweep --config configs/experiments/critic/scaling.yaml
+# Sweep A varies the amount of training data over all 17 tasks. Sweep B varies the number of
+# tasks at a fixed number of training episodes and always evaluates on the same three core tasks.
+# Every experiment trains the action-conditioned latent critic of jepa_action_conditioned.yaml
+# (original split, humans and rollouts) from the same initialisation seed.
+
+name: critic_scaling
+output_root: outputs/critic_scaling
+base_job: configs/experiments/critic/jepa_action_conditioned.yaml
+
+# Initialisation and data-order seed (training.seed), identical in every experiment.
+seed: 42
+# Seed of the nested episode subsets.
+subset_seed: 0
+
+# Checked against the composed job of every experiment; a mismatch stops planning.
+require:
+  model.name: latent_critic
+  value.failure_penalty: 1050.0
+  value.max_episode_length: 1050
+  value.step_penalty: 1.0
+  value.num_bins: 201
+  latent.loss_weight: 10.0
+  input.use_actions: true
+  training.epochs: 5
+  training.gradient_accumulation_steps: 2
+  training.seed: 42
+  finetuning.optimizer.learning_rate: 3.0e-4
+  data.loader.batch_size: 64
+  data.latents.cache_dir: datasets/robocasa-atomic-17-vjepa256
+
+# Derived per experiment from its number of optimizer updates.
+schedule:
+  warmup_fraction: 0.05
+  validations_per_run: 12
+  checkpoints_per_run: 10
+  keep_last_n: 2
+
+wandb:
+  enabled: true
+  project: null
+  entity: null
+  mode: null
+
+# Seconds to wait between experiments so the GPU is released before the next one starts.
+pause_seconds: 10
+
+sweeps:
+  A:
+    type: dataset_size
+    description: Nested stratified (task, outcome) fractions of the 17-task training pool.
+    experiments:
+      - {id: A_6p25, fraction: 0.0625}
+      - {id: A_12p5, fraction: 0.125}
+      - {id: A_25, fraction: 0.25}
+      - {id: A_50, fraction: 0.5}
+      - {id: A_100, fraction: 1.0}
+
+  B:
+    type: task_diversity
+    description: Fixed episode budget spread equally over nested task sets, validated on the core tasks.
+    core_tasks: [CoffeeSetupMug, PickPlaceCounterToCabinet, TurnOnMicrowave]
+    task_order_seed: 0
+    # auto: the largest budget every task count can supply.
+    episode_budget: auto
+    experiments:
+      - {id: B_t03, num_tasks: 3}
+      - {id: B_t06, num_tasks: 6}
+      - {id: B_t09, num_tasks: 9}
+      - {id: B_t12, num_tasks: 12}
+      - {id: B_t17, num_tasks: 17}

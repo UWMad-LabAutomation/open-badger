@@ -1,0 +1,16 @@
+# The episodes the outcome-divergence study analyses (paper Section V): the autonomous GR00T rollouts of the original split's
+# training pool (2,464 rollouts), with the training humans as reference. The study reads this job's data settings (source filter,
+# split, anchors, cache) and the task order of its model; it trains nothing. Referenced by configs/analysis/divergence.yaml.
+
+model:
+  config: ../../models/latent_critic.yaml
+data:
+  config: ../../data/robocasa_latents.yaml
+  overrides:
+    source_filter:
+      sources: [rollout]
+      policy_prefixes: [gr00t]
+    split:
+      path: datasets/robocasa-atomic-17/meta/critic_split.json
+    validation:
+      group_by: task

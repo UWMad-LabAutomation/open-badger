@@ -1,12 +1,15 @@
-# Outcome divergence over every episode of the dataset (python -m open_badger.analysis.divergence.run), with human
-# demonstrations as a separate reference population. The statistics match the earlier six-task audit, so the numbers
-# stay comparable with it (the train set of the verify stage reproduces that audit).
+# MASTER CONFIG: outcome divergence over every episode of the dataset (paper Section V, Fig. 3 and Table 2), with human
+# demonstrations as a separate reference population.
+#   badger analyze divergence                       # every stage
+#   badger analyze divergence --stage temporal      # one stage; each resumes from its saved files
+# The `train` set (the training pool of the original split) gives the onsets of analysis/divergence_onsets.yaml.
 
-job: configs/training/critics/latent/q_critic.yaml
-output_root: outputs/all_episode_divergence
+job: configs/experiments/divergence/autonomous_original_split.yaml
+output_root: outputs/divergence
 
 # Stages run when --stage is not given; every stage can also be run alone and resumes from its files.
-stages: [verify, visual, state, joint, cohort, temporal, reference, plots, report]
+# `verify` compares against the earlier six-task audit (outputs/token_divergence), which is not part of this repository.
+stages: [visual, state, joint, cohort, temporal, reference, plots, report]
 
 task_set: all17
 task_sets:
@@ -76,12 +79,6 @@ temporal:
   sustained_steps: 3
   min_frame: 16
 
-selection:
-  # Tokens chosen on half A of the split below, tested on the disjoint half B.
-  top_tokens: 64
-  split: 0
-  null_sets: 2000
-
 joint:
   # d_joint = alpha * d_visual + (1 - alpha) * d_state, each divided by its mean pairwise distance at that timestep.
   alphas: [0.0, 0.25, 0.5, 0.75, 1.0]
@@ -95,7 +92,6 @@ plots:
   # Supplementary smoothed copies of the curves (the raw curves are always drawn).
   smooth_window: 3
   animate: false
-  frames_overlay: true
   kinds: [population, heatmaps, timestep_token, token_curves, state_curves, auroc, noise_floor, composition]
 
 benchmark:

@@ -1,0 +1,86 @@
+# MASTER CONFIG: the ResNet-18 baseline critic (resnet18_image_critic), a reproduction of verl-vla's RECAP value network.
+#
+# One ImageNet ResNet-18 shared by the three cameras (224 px, pooled 512-d features) concatenated with the raw robot state,
+# Linear(256)-LayerNorm-GELU fusion and a Linear to 201 return classes. The whole network trains (full_finetune); the task is
+# not an input. Optimizer settings are verl-vla's (AdamW, weight decay 0.01, clip 1.0, constant lr 1e-4); the forward pass runs
+# under bf16 autocast. Data, return setup, batch, epochs, snapshots and validation follow latent_critic.yaml.
+
+extends: [../data/robocasa_tasks.yaml, ../analysis/divergence_onsets.yaml]
+
+model:
+  name: resnet18_image_critic
+  checkpoint:
+    source: huggingface
+    repo_id: microsoft/resnet-18
+    revision: null
+
+runtime:
+  device: cuda:0
+  requires_grad: true
+  backend: torch
+  dtype: float32
+
+input:
+  image_size: [224, 224]
+  fusion_hidden_dim: 256
+  autocast_bf16: true
+
+value:
+  num_bins: 201
+  step_penalty: 1.0
+  failure_penalty: 1050.0
+  max_episode_length: 1050
+
+training:
+  epochs: 5
+  max_steps: null
+  gradient_accumulation_steps: 2
+  seed: 42
+
+  checkpointing:
+    save_every_steps: 366
+    keep_last_n: 2
+    resume_from: null
+    best_metric: val/expected_return_mae
+    extra_best_metrics:
+      best_autonomous: val_autonomous/expected_return_mae
+      best_post_divergence: val_autonomous/post_expected_return_mae
+
+  validation:
+    every_steps: 305
+
+  logging:
+    every_steps: 3
+    console: true
+    tensorboard:
+      enabled: false
+      log_dir: null
+    wandb:
+      enabled: false
+      project: null
+      entity: null
+      run_name: null
+      mode: null
+      run_id: null
+      group: null
+      tags: []
+
+finetuning:
+  selected_strategy: full_finetune
+
+  optimizer:
+    learning_rate: 1.0e-4
+    betas: [0.9, 0.999]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    grad_clip_norm: 1.0
+
+  scheduler:
+    type: constant
+
+  strategies:
+    full_finetune:
+      train_mode: full
+    # Frozen encoder: only the fusion layer and the value head train.
+    head_only:
+      train_mode: head

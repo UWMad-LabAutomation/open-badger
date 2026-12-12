@@ -1,20 +1,32 @@
-# Data settings for the value critic on the merged RoboCasa atomic tasks (badger convert-robocasa):
-# native LeRobotDataset frames labeled with per-frame returns from the episode outcomes file.
+# MASTER CONFIG: the 17-task RoboCasa data as camera frames (for resnet18_critic.yaml), at the same episodes, split and anchors
+# as robocasa_latents.yaml: the 150 VLA post-training episodes kept out of training, human demonstrations kept, every 16th
+# labeled frame of each episode an anchor, every validation anchor scored, validation grouped by task and source.
+#
+# Each sample is the anchor frame itself: one frame per camera and the robot state at that frame, with no history and no
+# action chunk. Source, split and filter settings are documented in robocasa_latents.yaml.
 
 source:
   backend: local
   dataset_id: local
   revision: null
-  root: datasets/robocasa-atomic
+  root: datasets/robocasa-atomic-17
   episodes: null
   outcomes_path: null
   video_backend: null
   download_videos: true
 
-# Held out: the episodes the dataset marks as `valid` in the outcomes file.
+source_filter: null
+
+split:
+  path: datasets/robocasa-atomic-17/meta/critic_split_jepa_critic_1.json
+
+anchors:
+  stride: 16
+
 validation:
   split: valid
-  frame_stride: 5
+  frame_stride: 1
+  group_by: task_source
 
 features:
   image_keys:
@@ -23,13 +35,14 @@ features:
     - observation.images.robot0_eye_in_hand
 
 sampling:
-  action_horizon: 10
+  action_horizon: 0
   observation_history_steps: 1
   tolerance_s: 1.0e-4
 
 loader:
-  batch_size: 32
-  num_workers: 4
+  batch_size: 64
+  # Every worker decodes its own videos: 3 workers fit 24 GB of container memory, 6 were OOM-killed at validation.
+  num_workers: 3
   shuffle: true
   pin_memory: true
   persistent_workers: true

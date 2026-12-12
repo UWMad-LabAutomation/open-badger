@@ -1,0 +1,110 @@
+# MASTER CONFIG: the V-JEPA latent critic (latent_critic), in the configuration of the final critic (jepa-critic-1).
+#
+# An action-free state-value critic V(s) over cached V-JEPA 2.1 ViT-B clip latents (`badger encode-latents`): a 4-block
+# transformer reads the frozen latents of three cameras, a 4-frame robot state history and a task token, predicts a 201-bin
+# return distribution and, as an auxiliary loss, the latents of the clip 16 frames ahead. Only the critic (11.6 M parameters)
+# trains; the encoder is frozen. Experiments (configs/experiments/critic/) override what differs from this file.
+
+extends: [../data/robocasa_tasks.yaml, ../analysis/divergence_onsets.yaml]
+
+model:
+  name: latent_critic
+  checkpoint:
+    source: github
+    repo_id: facebookresearch/vjepa2
+    revision: 204698b45b3712590f06245fbfba32d3be539812
+    weights_url: https://dl.fbaipublicfiles.com/vjepa2/vjepa2_1_vitb_dist_vitG_384.pt
+    code_dir: null
+    weights_path: null
+    cache_dir: null
+
+runtime:
+  device: cuda:0
+  requires_grad: true
+  backend: torch
+  dtype: float32
+
+input:
+  image_size: [256, 256]
+  patch_size: 16
+  tubelet_size: 2
+  embed_dim: 768
+  # false drops the action tokens: V depends on observations, state history and task only. true gives the action-conditioned Q.
+  use_actions: false
+
+latent:
+  width: 384
+  depth: 4
+  heads: 6
+  ffn_dim: 1152
+  num_latents: 128
+  dropout: 0.1
+  # Weight of the future-latent prediction loss: L = L_value + loss_weight * L_prediction. 0 trains the value alone.
+  loss_weight: 10.0
+  gradient_diagnostics_every: 25
+
+value:
+  # Returns: -1 per step, -failure_penalty at a failed end. Support [-2 * failure_penalty, 0] in num_bins bins (10.5 per bin).
+  num_bins: 201
+  step_penalty: 1.0
+  failure_penalty: 1050.0
+  max_episode_length: 1050
+  head_hidden_dim: 512
+
+training:
+  epochs: 5
+  max_steps: null
+  # Global batch = data.loader.batch_size x gradient_accumulation_steps = 64 x 2 = 128.
+  gradient_accumulation_steps: 2
+  seed: 42
+
+  checkpointing:
+    save_every_steps: 366
+    keep_last_n: 2
+    resume_from: null
+    # Three best snapshots by validation return MAE: all validation anchors, autonomous anchors only, autonomous anchors after
+    # each task's divergence window (tasks with an onset only).
+    best_metric: val/expected_return_mae
+    extra_best_metrics:
+      best_autonomous: val_autonomous/expected_return_mae
+      best_post_divergence: val_autonomous/post_expected_return_mae
+
+  validation:
+    every_steps: 305
+
+  logging:
+    every_steps: 3
+    console: true
+    tensorboard:
+      enabled: false
+      log_dir: null
+    wandb:
+      enabled: false
+      project: null
+      entity: null
+      run_name: null
+      mode: null
+      run_id: null
+      group: null
+      tags: []
+
+finetuning:
+  selected_strategy: full_finetune
+
+  optimizer:
+    learning_rate: 3.0e-4
+    betas: [0.9, 0.95]
+    eps: 1.0e-6
+    weight_decay: 0.01
+    grad_clip_norm: 1.0
+
+  scheduler:
+    type: cosine
+    # About 5% of the 3,655 updates of the original split's five epochs.
+    warmup_steps: 183
+    decay_learning_rate: 3.0e-6
+    decay_steps: null
+
+  strategies:
+    full_finetune:
+      train_mode: full

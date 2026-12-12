@@ -1,36 +1,23 @@
-# SageMaker job of the GR00T experiments (badger cloud groot): SL, RECAP and RECAP+ run in parallel on one instance, one
-# L40S each (GPUs 0, 1, 2). The fourth GPU is left idle. Dry run unless --submit is passed.
+# GR00T post-training on SageMaker (badger cloud groot --config configs/launch/groot.yaml): SL, RECAP and RECAP+ run in parallel
+# on one instance, one L40S each (GPUs 0, 1, 2). The fourth GPU is left idle. Dry run unless --submit is passed.
 #
 # Inputs:
 #   dataset channel   s3.dataset_uri/<Task>/    the three lerobot_old task datasets (badger cloud stage-data, once per task)
 #   inputs channel    uploaded at submit        outputs/groot/subset.json and outputs/advantage_labels/advantage_labels.parquet
 #   code channel      uploaded at submit        src/ and configs/ of this checkout
+extends: sagemaker.yaml
 
-region: us-east-1
-role_arn: arn:aws:iam::817210751739:role/OpenBadgerSageMakerRole
-image_uri: 817210751739.dkr.ecr.us-east-1.amazonaws.com/open-badger:groot  # ECR_REPO=open-badger OPEN_BADGER_IMAGE_TAG=groot tools/aws/bootstrap.sh ecr-push
+image_uri: 817210751739.dkr.ecr.us-east-1.amazonaws.com/open-badger:groot
 
 # 4 x L40S (48 GB), 48 vCPUs, 384 GiB. Needs the service quota "ml.g6e.12xlarge for training job usage".
 instance_type: ml.g6e.12xlarge
-instance_count: 1
 volume_size_gb: 500
 max_runtime_seconds: 21600
 
-# On-demand: syncing the 20 GB checkpoints of three runs makes spot interruptions expensive.
-spot:
-  enabled: false
-
 s3:
-  bucket: matt-open-badger-817210751739
-  prefix: open-badger
   dataset_uri: s3://matt-open-badger-817210751739/open-badger/groot/datasets/
 
 training:
-  config: configs/training/vla/groot.yaml
-  args: []
+  config: configs/models/groot_n1_5.yaml
 
-# Each run logs to its own W&B run, grouped by job name; the project is logging.wandb_project of the training config.
-wandb:
-  enabled: true
-
-environment: {}
+# Each run logs to its own W&B run, grouped by job name; the project is logging.wandb_project of the model config.

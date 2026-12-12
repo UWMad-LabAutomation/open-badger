@@ -1,0 +1,8 @@
+# The 17 RoboCasa atomic tasks in the order the critics index them (task id = position). Fragment: extended by the critic masters.
+
+input:
+  task_names: [CloseBlenderLid, CloseFridge, CloseToasterOvenDoor, CoffeeSetupMug,
+               OpenCabinet, OpenDrawer, OpenStandMixerHead, PickPlaceCounterToCabinet,
+               PickPlaceCounterToStove, PickPlaceDrawerToCounter, PickPlaceSinkToCounter,
+               PickPlaceToasterToCounter, SlideDishwasherRack, TurnOffStove,
+               TurnOnElectricKettle, TurnOnMicrowave, TurnOnSinkFaucet]
