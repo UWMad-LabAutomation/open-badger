@@ -1,0 +1,65 @@
+# Simulation evaluation of the GR00T policies on recorded RoboCasa scenes (badger sim ... and badger cloud sim).
+#
+# Every rollout starts from a scene recorded in the dataset: its compiled MuJoCo model (extras/episode_*/model.xml.gz),
+# episode metadata and first simulator state, so each policy sees exactly the kitchens, objects and robot start poses of
+# the data. Per task: the 50 scenes of the VLA training subset and 30 recorded scenes no policy trained on.
+#
+# The data was collected with RoboCasa 0.5.1, which was never released; the image pins RoboCasa 1.0.0, robosuite 1.5.2 (master 6c10ef2) and
+# MuJoCo 3.3.1 (tools/docker/Dockerfile.sim). `badger sim gate` checks that this reproduces the recorded episodes.
+
+tasks:
+  # Horizons are the lengths of the recorded failed rollouts (RoboCasa 1.0.1 values; 1.0.0 lists 500 / 400 / 500).
+  PickPlaceCounterToCabinet:
+    dataset: datasets/robocasa/pretrain_atomic/PickPlaceCounterToCabinet/lerobot_old
+    horizon: 750
+  CoffeeSetupMug:
+    dataset: datasets/robocasa/pretrain_atomic/CoffeeSetupMug/lerobot_old
+    horizon: 600
+  OpenDrawer:
+    dataset: datasets/robocasa/pretrain_atomic/OpenDrawer/lerobot_old
+    horizon: 750
+
+scenes:
+  subset: outputs/groot/subset.json
+  manifest: outputs/sim/scenes.json
+  heldout_per_task: 30
+  seed: 0
+
+camera:
+  width: 256
+  height: 256
+
+policy:
+  data_config: panda_omron
+  embodiment_tag: new_embodiment
+  denoising_steps: 4
+  action_steps: 16
+
+rollout:
+  stop_on_success: true   # success is the official any-step check, so stopping early leaves the success rate unchanged
+  videos_per_task: 5      # the first scenes of each task in manifest order
+  workers: 4              # environment processes per policy, each with its own copy of the policy on the GPU
+
+gate:
+  human_episodes_per_task: 2
+  rollout_episodes_per_task: 2
+  frames_to_compare: [0]
+
+# indicator: text added to the prompt as in training (RECAP and RECAP+ are evaluated with "Advantage: positive").
+# checkpoint: an S3 prefix (cloud) or local directory; pretrain_all uses the model section of the training config.
+policies:
+  pretrain_all:
+    checkpoint: null
+    indicator: null
+  sl:
+    checkpoint: s3://matt-open-badger-817210751739/open-badger/jobs/groot-run-2/checkpoints/sl/checkpoint-500/
+    indicator: null
+  recap:
+    checkpoint: s3://matt-open-badger-817210751739/open-badger/jobs/groot-run-2/checkpoints/recap/checkpoint-500/
+    indicator: positive
+  recap_plus:
+    checkpoint: s3://matt-open-badger-817210751739/open-badger/jobs/groot-run-2/checkpoints/recap_plus/checkpoint-500/
+    indicator: positive
+
+training_config: configs/training/vla/groot.yaml
+output_dir: outputs/sim
